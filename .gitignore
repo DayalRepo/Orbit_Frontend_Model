@@ -1,0 +1,33 @@
+# Dependencies & web build
+node_modules/
+dist/
+*.local
+.env
+.env.*.local
+*.tsbuildinfo
+.DS_Store
+
+# Android build & local machine paths
+android/.gradle/
+android/build/
+android/app/build/
+android/capacitor-cordova-android-plugins/build/
+android/local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+*.keystore
+*.jks
+
+# iOS build & Xcode local state
+ios/App/build/
+ios/App/DerivedData/
+ios/App/Pods/
+ios/App/CapApp-SPM/.build/
+ios/App/CapApp-SPM/symlinks/
+ios/App/CapApp-SPM/.swiftpm/
+*.ipa
+*.xcarchive
+*.xcuserstate
+xcuserdata/

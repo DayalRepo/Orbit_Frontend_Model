@@ -1,0 +1,1128 @@
+import { create } from 'zustand'
+import { createJSONStorage, persist } from 'zustand/middleware'
+import { seedVillaConversations, seedVillaMessages } from '@/data/villa-chats'
+import { immer } from 'zustand/middleware/immer'
+import { addDays, nowISO, rollForward, todayIST } from '@/data/clock'
+import { createSeed } from '@/data/seed'
+import { PERSONA_USER } from '@/data/users'
+import type {
+  Approval, ApprovalStatus, ApprovalType, AskTurn, Attachment, Conversation, DailyProgressReport, DB, Delivery,
+  DeliveryStatus, DocumentCategory, Escalation, ID, Issue, IssueStatus, MaterialRequest, Message, MessageSource,
+  NotificationKind, OrbitDocument, PersonaId, POLine, Priority, PurchaseOrder, RecordKind, RecordRef, RFI,
+  SiteUpdate, Task, TaskStatus, User,
+} from '@/types'
+import { EXEC_APPROVAL_LIMIT } from '@/utils/permissions'
+import { daysBetween, fmtDate, inr, num } from '@/utils/format'
+import { MR_STAGE_LABEL } from '@/utils/work-items'
+import { statusFromPlan } from '@/utils/project'
+import { syncStorePO } from './stores'
+import { EMBED, memoryStorage } from '@/app/embed'
+import { createOrbitStorage, storageStatus } from '@/platform/storage'
+
+const STORAGE_KEY = 'orbit-demo-v1'
+
+export { storageStatus }
+
+const safeStorage = createJSONStorage(() => createOrbitStorage())
+
+// ── Draft helpers ────────────────────────────────────────────────
+
+function nextId(db: DB, prefix: string): ID {
+  db.counters.ID = (db.counters.ID ?? 0) + 1
+  return `${prefix}-n${db.counters.ID}`
+}
+
+function nextCode(db: DB, series: string): string {
+  db.counters[series] = (db.counters[series] ?? 0) + 1
+  return `${series}-${db.counters[series]}`
+}
+
+function log(db: DB, ref: RecordRef | undefined, projectId: ID | undefined, actorId: ID, text: string) {
+  db.activity.unshift({ id: nextId(db, 'ac'), ref, projectId, actorId, text, at: nowISO() })
+}
+
+function notify(
+  db: DB,
+  actorId: ID,
+  userId: ID,
+  kind: NotificationKind,
+  title: string,
+  body: string,
+  ref?: RecordRef,
+  projectId?: ID,
+  conversationId?: ID,
+) {
+  if (userId === actorId) return
+  db.notifications.unshift({ id: nextId(db, 'n'), userId, kind, title, body, ref, projectId, conversationId, at: nowISO(), read: false })
+}
+
+function userName(db: DB, id: ID) {
+  return db.users.find((u) => u.id === id)?.name ?? 'Someone'
+}
+
+function pmOf(db: DB, projectId: ID): ID {
+  return db.projects.find((p) => p.id === projectId)?.pmId ?? 'u-arvind'
+}
+
+function sameRef(a: RecordRef, b: RecordRef) {
+  return a.kind === b.kind && a.id === b.id
+}
+
+/** Tasks and issues waiting on `ref` are free to continue */
+function releaseBlocked(db: DB, ref: RecordRef, actorId: ID, reason: string) {
+  const wps = new Set<ID>()
+  for (const t of db.tasks) {
+    if (t.status !== 'blocked' || !t.blockedBy?.some((b) => sameRef(b, ref))) continue
+    t.status = 'todo'
+    t.blockedBy = undefined
+    t.blockedReason = undefined
+    log(db, { kind: 'task', id: t.id }, t.projectId, actorId, `started this task again: ${reason}`)
+    notify(db, actorId, t.assigneeId, 'assignment', 'Task can start again', t.title, { kind: 'task', id: t.id }, t.projectId)
+    if (t.workPackageId) wps.add(t.workPackageId)
+  }
+  for (const i of db.issues) {
+    if (i.status === 'blocked' && i.related.some((r) => sameRef(r, ref))) {
+      i.status = 'resolved'
+      i.resolvedAt = nowISO()
+      log(db, { kind: 'issue', id: i.id }, i.projectId, actorId, `fixed this problem: ${reason}`)
+      if (i.workPackageId) wps.add(i.workPackageId)
+    }
+  }
+  wps.forEach((id) => refreshPackage(db, id))
+}
+
+/** A package stops being blocked once nothing in it is */
+function refreshPackage(db: DB, wpId: ID) {
+  const wp = db.workPackages.find((w) => w.id === wpId)
+  if (!wp) return
+  const stuck =
+    db.tasks.some((t) => t.workPackageId === wpId && t.status === 'blocked') ||
+    db.issues.some((i) => i.workPackageId === wpId && i.status === 'blocked')
+  if (stuck) wp.status = 'blocked'
+  else if (wp.status === 'blocked') wp.status = 'on_track'
+}
+
+function setMRStage(db: DB, mr: MaterialRequest, stage: MaterialRequest['stage'], actorId: ID, text: string) {
+  mr.stage = stage
+  mr.stageTimes[stage] = nowISO()
+  log(db, { kind: 'material_request', id: mr.id }, mr.projectId, actorId, text)
+}
+
+/** 20 bags to a tonne of cement */
+function toStockUnit(qty: number, from: string, to: string) {
+  if (from === to) return qty
+  if (from === 'tons' && to === 'bags') return qty * 20
+  if (from === 'bags' && to === 'tons') return qty / 20
+  return qty
+}
+
+function postSystem(db: DB, source: MessageSource, senderId: ID, body: string, ref: RecordRef) {
+  db.messages.push({
+    id: nextId(db, 'm'), conversationId: source.conversationId, senderId, body, at: nowISO(),
+    replyToId: source.messageId, attachments: [], mentions: [], readBy: [senderId], links: [ref], system: true,
+  })
+}
+
+function latestReceipt(db: DB, mr: MaterialRequest) {
+  return db.deliveries.filter((d) => mr.deliveryIds.includes(d.id)).reduce((sum, d) => sum + d.receivedQty, 0)
+}
+
+// ── Inputs ───────────────────────────────────────────────────────
+
+export interface TaskInput {
+  title: string
+  description: string
+  projectId: ID
+  towerId?: ID
+  workPackageId?: ID
+  assigneeId: ID
+  due: string
+  priority: Priority
+  related?: RecordRef[]
+  source?: MessageSource
+}
+
+export interface IssueInput {
+  title: string
+  category: Issue['category']
+  description: string
+  projectId: ID
+  towerId?: ID
+  workPackageId?: ID
+  location: string
+  priority: Priority
+  ownerId: ID
+  due: string
+  attachments?: Attachment[]
+  source?: MessageSource
+}
+
+export interface RFIInput {
+  subject: string
+  question: string
+  projectId: ID
+  towerId?: ID
+  workPackageId?: ID
+  drawingRef: string
+  sentToId: ID
+  responseBy: string
+  priority: Priority
+  attachments?: Attachment[]
+  source?: MessageSource
+}
+
+export interface MRInput {
+  projectId: ID
+  towerId?: ID
+  workPackageId?: ID
+  material: string
+  spec: string
+  qty: number
+  unit: string
+  requiredBy: string
+  urgency: MaterialRequest['urgency']
+  reason: string
+  attachments?: Attachment[]
+  source?: MessageSource
+}
+
+export interface POInput {
+  vendorId: ID
+  projectId: ID
+  towerId?: ID
+  lines: POLine[]
+  deliveryDate: string
+  mrIds: ID[]
+}
+
+export type DPRInput = Omit<DailyProgressReport, 'id' | 'code' | 'status' | 'createdById' | 'submittedAt' | 'reviewedById' | 'reviewedAt' | 'reviewNote'>
+
+export interface DeliveryLogInput {
+  status: DeliveryStatus
+  receivedQty?: number
+  expected?: string
+  note?: string
+}
+
+// ── Store ────────────────────────────────────────────────────────
+
+const DEFAULT_SELECTION: Record<PersonaId, string> = {
+  executive: 'all',
+  project_manager: 'p-meadows',
+  site_engineer: 'p-meadows',
+  qc: 'p-meadows',
+  stores: 'p-meadows',
+}
+
+interface OrbitState {
+  db: DB
+  persona: PersonaId
+  projectByPersona: Record<PersonaId, string>
+  seedDate: string
+
+  switchPersona: (p: PersonaId) => void
+  setProject: (id: string) => void
+  resetDemo: () => void
+
+  createTask: (input: TaskInput) => Task
+  updateTask: (id: ID, patch: Partial<Pick<Task, 'status' | 'assigneeId' | 'due' | 'priority'>>) => void
+  completeTask: (id: ID) => void
+
+  addComment: (ref: RecordRef, projectId: ID, body: string) => void
+  addDocument: (input: { name: string; size: number; category: DocumentCategory; projectId: ID; towerId?: ID; ref?: RecordRef; summary?: string; thumb?: string; financial?: boolean }) => OrbitDocument
+
+  createIssue: (input: IssueInput) => Issue
+  setIssueStatus: (id: ID, status: IssueStatus) => void
+  reassignIssue: (id: ID, ownerId: ID) => void
+  setIssueDue: (id: ID, due: string) => void
+  escalateIssue: (id: ID, note: string) => void
+
+  createRFI: (input: RFIInput) => RFI
+  respondRFI: (id: ID, body: string) => void
+  closeRFI: (id: ID) => void
+  escalateRFI: (id: ID, note: string, toId?: ID) => void
+  remindRFI: (id: ID) => void
+
+  createMR: (input: MRInput) => MaterialRequest
+  assignVendor: (mrId: ID, vendorId: ID, expected: string) => void
+  procurementAccept: (mrId: ID) => void
+
+  createPO: (input: POInput) => PurchaseOrder
+  logDelivery: (id: ID, input: DeliveryLogInput) => void
+
+  decideApproval: (id: ID, decision: Exclude<ApprovalStatus, 'pending'>, note: string) => void
+  toggleCheck: (approvalId: ID, checkId: ID) => void
+
+  saveDPR: (input: DPRInput, draftId?: ID) => DailyProgressReport
+  submitDPR: (input: DPRInput, draftId?: ID) => DailyProgressReport
+  reviewDPR: (id: ID, note: string) => void
+  requestDPRs: (projectIds: ID[]) => void
+
+  logProgress: (input: { projectId: ID; towerId?: ID; workPackageId: ID; progress: number; note: string }) => SiteUpdate
+  reassignWorkers: (input: { fromId: ID; toId: ID; workers: number; note: string }) => void
+
+  markInsightHandled: (id: string) => void
+
+  sendMessage: (input: { conversationId: ID; body: string; replyToId?: ID; attachments?: Attachment[]; links?: RecordRef[] }) => Message
+  markConversationRead: (id: ID) => void
+  createConversation: (input: { kind: Conversation['kind']; name: string; topic?: string; projectId?: ID; memberIds: ID[] }) => Conversation
+
+  markNotificationRead: (id: ID) => void
+  markAllNotificationsRead: () => void
+
+  addAskTurn: (turn: AskTurn) => void
+  markAskActionDone: (turnId: ID, actionId: string, doneLabel: string, doneRef?: RecordRef) => void
+  clearAsk: () => void
+
+  /** Unit-by-stage building and QC; the rules live in store/build.ts */
+  buildAct: <R>(fn: (db: DB, actor: ID) => R) => R
+}
+
+export const useOrbit = create<OrbitState>()(
+  persist(
+    immer((set, get) => {
+      const me = () => PERSONA_USER[get().persona]
+
+      return {
+        db: createSeed(),
+        persona: EMBED ?? 'executive',
+        projectByPersona: { ...DEFAULT_SELECTION },
+        seedDate: todayIST(),
+
+        switchPersona: (p) => set((s) => { s.persona = p }),
+        setProject: (id) => set((s) => { s.projectByPersona[s.persona] = id }),
+        resetDemo: () =>
+          set((s) => {
+            s.db = createSeed()
+            s.projectByPersona = { ...DEFAULT_SELECTION }
+            s.seedDate = todayIST()
+          }),
+
+        createTask: (input) => {
+          const actor = me()
+          let created!: Task
+          set((s) => {
+            const db = s.db
+            const task: Task = {
+              id: nextId(db, 't'), code: nextCode(db, 'TASK'), status: 'todo', creatorId: actor, createdAt: nowISO(),
+              related: input.related ?? [], ...input,
+            }
+            db.tasks.unshift(task)
+            log(db, { kind: 'task', id: task.id }, task.projectId, actor, `made this task and gave it to ${userName(db, task.assigneeId)}`)
+            notify(db, actor, task.assigneeId, 'assignment', 'Task given to you', task.title, { kind: 'task', id: task.id }, task.projectId)
+            if (input.source) postSystem(db, input.source, actor, `made ${task.code}${input.source.messageId ? ' from this message' : ' in this chat'}`, { kind: 'task', id: task.id })
+            created = task
+          })
+          return created
+        },
+
+        updateTask: (id, patch) => {
+          const actor = me()
+          set((s) => {
+            const db = s.db
+            const t = db.tasks.find((x) => x.id === id)
+            if (!t) return
+            const ref: RecordRef = { kind: 'task', id }
+            if (patch.status && patch.status !== t.status) {
+              const label: Record<TaskStatus, string> = { todo: 'Not started', in_progress: 'Going on', blocked: 'Work stopped', done: 'Done' }
+              log(db, ref, t.projectId, actor, `changed status to ${label[patch.status]}`)
+              t.status = patch.status
+              if (patch.status === 'done') {
+                t.completedAt = nowISO()
+                if (t.creatorId !== actor) notify(db, actor, t.creatorId, 'assignment', 'Task done', t.title, ref, t.projectId)
+                // A task whose whole job is closing an issue closes that issue
+                if (t.title.toLowerCase().startsWith('close')) {
+                  for (const r of t.related) {
+                    const issue = r.kind === 'issue' ? db.issues.find((i) => i.id === r.id && i.status !== 'resolved') : undefined
+                    if (!issue) continue
+                    issue.status = 'resolved'
+                    issue.resolvedAt = nowISO()
+                    log(db, r, issue.projectId, actor, `fixed ${issue.code} by finishing ${t.code}`)
+                    notify(db, actor, issue.creatorId, 'assignment', 'Problem fixed', issue.title, r, issue.projectId)
+                    releaseBlocked(db, r, actor, `${issue.code} was fixed`)
+                  }
+                }
+              } else {
+                t.completedAt = undefined
+              }
+              if (patch.status !== 'blocked') { t.blockedBy = undefined; t.blockedReason = undefined }
+              if (t.workPackageId) refreshPackage(db, t.workPackageId)
+            }
+            if (patch.assigneeId && patch.assigneeId !== t.assigneeId) {
+              t.assigneeId = patch.assigneeId
+              log(db, ref, t.projectId, actor, `gave this to ${userName(db, patch.assigneeId)}`)
+              notify(db, actor, patch.assigneeId, 'assignment', 'Task given to you', t.title, ref, t.projectId)
+            }
+            if (patch.due && patch.due !== t.due) {
+              t.due = patch.due
+              log(db, ref, t.projectId, actor, `changed the due date to ${fmtDate(patch.due)}`)
+            }
+            if (patch.priority && patch.priority !== t.priority) {
+              t.priority = patch.priority
+              log(db, ref, t.projectId, actor, `changed how urgent to ${({critical:'Very urgent',high:'Urgent',medium:'Normal',low:'Low'} as Record<string,string>)[patch.priority as string] ?? patch.priority}`)
+            }
+          })
+        },
+
+        completeTask: (id) => get().updateTask(id, { status: 'done' }),
+
+        addComment: (ref, projectId, body) => {
+          const actor = me()
+          set((s) => {
+            const db = s.db
+            db.comments.push({ id: nextId(db, 'cm'), ref, authorId: actor, body, at: nowISO() })
+            log(db, ref, projectId, actor, 'added a comment')
+            const owners = new Set<ID>()
+            if (ref.kind === 'task') { const t = db.tasks.find((x) => x.id === ref.id); if (t) { owners.add(t.assigneeId); owners.add(t.creatorId) } }
+            if (ref.kind === 'issue') { const i = db.issues.find((x) => x.id === ref.id); if (i) { owners.add(i.ownerId); owners.add(i.creatorId) } }
+            if (ref.kind === 'rfi') { const r = db.rfis.find((x) => x.id === ref.id); if (r) owners.add(r.ownerId) }
+            if (ref.kind === 'approval') { const a = db.approvals.find((x) => x.id === ref.id); if (a) { owners.add(a.approverId); owners.add(a.requestedById) } }
+            if (ref.kind === 'material_request') { const m = db.materialRequests.find((x) => x.id === ref.id); if (m) { owners.add(m.createdById); owners.add(m.procurementId) } }
+            owners.forEach((u) => notify(db, actor, u, 'comment', `New comment from ${userName(db, actor)}`, body.slice(0, 80), ref, projectId))
+          })
+        },
+
+        addDocument: (input) => {
+          const actor = me()
+          let doc!: OrbitDocument
+          set((s) => {
+            const db = s.db
+            const d: OrbitDocument = { id: nextId(db, 'doc'), uploadedById: actor, at: nowISO(), ...input }
+            db.documents.unshift(d)
+            if (input.ref) log(db, input.ref, input.projectId, actor, `added ${input.name}`)
+            else log(db, { kind: 'document', id: d.id }, input.projectId, actor, `added ${input.name}`)
+            doc = d
+          })
+          return doc
+        },
+
+        createIssue: ({ attachments, ...input }) => {
+          const actor = me()
+          let created!: Issue
+          set((s) => {
+            const db = s.db
+            const issue: Issue = {
+              id: nextId(db, 'i'), code: nextCode(db, 'PROB'), status: 'open', creatorId: actor, createdAt: nowISO(), related: [], ...input,
+            }
+            db.issues.unshift(issue)
+            const ref: RecordRef = { kind: 'issue', id: issue.id }
+            log(db, ref, issue.projectId, actor, `reported ${issue.code}`)
+            notify(db, actor, issue.ownerId, 'assignment', 'Problem given to you', issue.title, ref, issue.projectId)
+            if (issue.priority === 'critical') notify(db, actor, pmOf(db, issue.projectId), 'escalation', 'Very urgent problem reported', issue.title, ref, issue.projectId)
+            attachments?.forEach((a) => {
+              db.documents.unshift({ id: nextId(db, 'doc'), name: a.name, size: a.size, category: 'Other', projectId: issue.projectId, towerId: issue.towerId, uploadedById: actor, at: nowISO(), ref })
+            })
+            if (input.source) postSystem(db, input.source, actor, `made ${issue.code}${input.source.messageId ? ' from this message' : ' in this chat'}`, ref)
+            created = issue
+          })
+          return created
+        },
+
+        setIssueStatus: (id, status) => {
+          const actor = me()
+          set((s) => {
+            const db = s.db
+            const i = db.issues.find((x) => x.id === id)
+            if (!i || i.status === status) return
+            i.status = status
+            const ref: RecordRef = { kind: 'issue', id }
+            const label: Record<IssueStatus, string> = { open: 'Open', in_progress: 'Going on', blocked: 'Work stopped', resolved: 'Fixed' }
+            log(db, ref, i.projectId, actor, `changed status to ${label[status]}`)
+            if (status === 'resolved') {
+              i.resolvedAt = nowISO()
+              notify(db, actor, i.creatorId, 'assignment', 'Problem fixed', i.title, ref, i.projectId)
+              releaseBlocked(db, ref, actor, `${i.code} was fixed`)
+              // Tasks that exist only to close this issue are done with it
+              for (const t of db.tasks) {
+                if (t.status !== 'done' && t.related.some((r) => sameRef(r, ref)) && t.title.toLowerCase().startsWith('close')) {
+                  t.status = 'done'
+                  t.completedAt = nowISO()
+                  log(db, { kind: 'task', id: t.id }, t.projectId, actor, `done with ${i.code}`)
+                }
+              }
+            }
+            if (i.workPackageId) refreshPackage(db, i.workPackageId)
+          })
+        },
+
+        reassignIssue: (id, ownerId) => {
+          const actor = me()
+          set((s) => {
+            const db = s.db
+            const i = db.issues.find((x) => x.id === id)
+            if (!i || i.ownerId === ownerId) return
+            i.ownerId = ownerId
+            const ref: RecordRef = { kind: 'issue', id }
+            log(db, ref, i.projectId, actor, `gave this to ${userName(db, ownerId)}`)
+            notify(db, actor, ownerId, 'assignment', 'Problem given to you', i.title, ref, i.projectId)
+          })
+        },
+
+        setIssueDue: (id, due) => {
+          const actor = me()
+          set((s) => {
+            const i = s.db.issues.find((x) => x.id === id)
+            if (!i) return
+            i.due = due
+            log(s.db, { kind: 'issue', id }, i.projectId, actor, `changed the due date to ${fmtDate(due)}`)
+          })
+        },
+
+        escalateIssue: (id, note) => {
+          const actor = me()
+          set((s) => {
+            const db = s.db
+            const i = db.issues.find((x) => x.id === id)
+            if (!i) return
+            const toId = actor === pmOf(db, i.projectId) ? 'u-arvind' : pmOf(db, i.projectId)
+            const esc: Escalation = { toId, byId: actor, at: nowISO(), note }
+            i.escalated = esc
+            const ref: RecordRef = { kind: 'issue', id }
+            log(db, ref, i.projectId, actor, `sent this to senior ${userName(db, toId)}`)
+            notify(db, actor, toId, 'escalation', 'Problem sent to you', i.title, ref, i.projectId)
+          })
+        },
+
+        createRFI: ({ attachments, ...input }) => {
+          const actor = me()
+          let created!: RFI
+          set((s) => {
+            const db = s.db
+            const rfi: RFI = {
+              id: nextId(db, 'r'), code: nextCode(db, 'Q').replace(/Q-(\d+)/, (_, n) => `Q-${String(n).padStart(4, '0')}`),
+              status: 'open', raisedById: actor, ownerId: actor, raisedOn: todayIST(), createdAt: nowISO(), related: [], ...input,
+            }
+            db.rfis.unshift(rfi)
+            const ref: RecordRef = { kind: 'rfi', id: rfi.id }
+            log(db, ref, rfi.projectId, actor, `sent ${rfi.code} to ${userName(db, rfi.sentToId)}`)
+            attachments?.forEach((a) => {
+              db.documents.unshift({ id: nextId(db, 'doc'), name: a.name, size: a.size, category: 'Question attachment', projectId: rfi.projectId, towerId: rfi.towerId, uploadedById: actor, at: nowISO(), ref })
+            })
+            if (input.source) postSystem(db, input.source, actor, `made ${rfi.code}${input.source.messageId ? ' from this message' : ' in this chat'}`, ref)
+            created = rfi
+          })
+          return created
+        },
+
+        respondRFI: (id, body) => {
+          const actor = me()
+          set((s) => {
+            const db = s.db
+            const r = db.rfis.find((x) => x.id === id)
+            if (!r) return
+            r.response = { body, byId: r.sentToId, at: nowISO() }
+            r.status = 'answered'
+            const ref: RecordRef = { kind: 'rfi', id }
+            log(db, ref, r.projectId, actor, `saved the answer from ${userName(db, r.sentToId)}`)
+            notify(db, actor, r.ownerId, 'rfi', 'Question answered', `${r.code} ${r.subject}`, ref, r.projectId)
+            notify(db, actor, r.raisedById, 'rfi', 'Question answered', `${r.code} ${r.subject}`, ref, r.projectId)
+            releaseBlocked(db, ref, actor, `${r.code} was answered`)
+          })
+        },
+
+        closeRFI: (id) => {
+          const actor = me()
+          set((s) => {
+            const r = s.db.rfis.find((x) => x.id === id)
+            if (!r) return
+            r.status = 'closed'
+            log(s.db, { kind: 'rfi', id }, r.projectId, actor, `closed ${r.code}`)
+            releaseBlocked(s.db, { kind: 'rfi', id }, actor, `${r.code} was closed`)
+          })
+        },
+
+        escalateRFI: (id, note, toId) => {
+          const actor = me()
+          set((s) => {
+            const db = s.db
+            const r = db.rfis.find((x) => x.id === id)
+            if (!r) return
+            const target = toId ?? (actor === 'u-arvind' ? r.sentToId : 'u-arvind')
+            r.escalated = { toId: target, byId: actor, at: nowISO(), note }
+            const ref: RecordRef = { kind: 'rfi', id }
+            log(db, ref, r.projectId, actor, `sent ${r.code} to senior ${userName(db, target)}`)
+            notify(db, actor, target, 'escalation', 'Question sent to you', `${r.code} ${r.subject}`, ref, r.projectId)
+            notify(db, actor, r.ownerId, 'escalation', 'Question sent to senior', `${r.code} ${r.subject}`, ref, r.projectId)
+          })
+        },
+
+        remindRFI: (id) => {
+          const actor = me()
+          set((s) => {
+            const r = s.db.rfis.find((x) => x.id === id)
+            if (!r) return
+            log(s.db, { kind: 'rfi', id }, r.projectId, actor, `reminded ${userName(s.db, r.sentToId)}`)
+          })
+        },
+
+        createMR: ({ attachments, ...input }) => {
+          const actor = me()
+          let created!: MaterialRequest
+          set((s) => {
+            const db = s.db
+            const pm = pmOf(db, input.projectId)
+            const selfReview = actor === pm || actor === 'u-arvind'
+            const at = nowISO()
+            const mr: MaterialRequest = {
+              id: nextId(db, 'mr'), code: nextCode(db, 'REQ'), createdById: actor, createdAt: at,
+              stage: selfReview ? 'procurement' : 'pm_review', procurementId: 'u-imran',
+              poIds: [], deliveryIds: [], receivedQty: 0, related: [],
+              stageTimes: selfReview ? { submitted: at, pm_review: at, procurement: at } : { submitted: at, pm_review: at },
+              ...input,
+            }
+            db.materialRequests.unshift(mr)
+            const ref: RecordRef = { kind: 'material_request', id: mr.id }
+            log(db, ref, mr.projectId, actor, `sent ${mr.code} for ${num(mr.qty)} ${mr.unit} of ${mr.material}`)
+            attachments?.forEach((a) => {
+              db.documents.unshift({ id: nextId(db, 'doc'), name: a.name, size: a.size, category: 'Other', projectId: mr.projectId, towerId: mr.towerId, uploadedById: actor, at: nowISO(), ref })
+            })
+
+            if (selfReview) {
+              log(db, ref, mr.projectId, actor, 'sent this to the purchase team')
+              notify(db, actor, mr.procurementId, 'material', 'New material request', `${mr.code} ${mr.material}, ${num(mr.qty)} ${mr.unit}`, ref, mr.projectId)
+            } else {
+              const approval: Approval = {
+                id: nextId(db, 'a'), code: nextCode(db, 'APPR'), type: 'material_request',
+                title: `Check ${mr.material.toLowerCase()} request`,
+                summary: `${num(mr.qty)} ${mr.unit} of ${mr.spec}. ${mr.reason}`,
+                projectId: mr.projectId, towerId: mr.towerId, workPackageId: mr.workPackageId,
+                requestedById: actor, approverId: pm, subject: ref, status: 'pending', due: addDays(todayIST(), 1),
+                priority: mr.urgency === 'critical' ? 'critical' : mr.urgency === 'urgent' ? 'high' : 'medium',
+                details: [{ label: 'Quantity', value: `${num(mr.qty)} ${mr.unit}` }, { label: 'Needed by', value: fmtDate(mr.requiredBy) }],
+                related: [], createdAt: at,
+              }
+              db.approvals.unshift(approval)
+              mr.related.push({ kind: 'approval', id: approval.id })
+              log(db, { kind: 'approval', id: approval.id }, mr.projectId, actor, `asked to check ${mr.code}`)
+              notify(db, actor, pm, 'approval', 'Material request to check', `${mr.code} ${mr.material}, ${num(mr.qty)} ${mr.unit}`, { kind: 'approval', id: approval.id }, mr.projectId)
+            }
+            if (input.source) postSystem(db, input.source, actor, `made ${mr.code}${input.source.messageId ? ' from this message' : ' in this chat'}`, ref)
+            created = mr
+          })
+          return created
+        },
+
+        procurementAccept: (mrId) => {
+          const actor = me()
+          set((s) => {
+            const mr = s.db.materialRequests.find((m) => m.id === mrId)
+            if (mr) setMRStage(s.db, mr, 'procurement', actor, 'moved this to the purchase team')
+          })
+        },
+
+        assignVendor: (mrId, vendorId, expected) => {
+          const actor = me()
+          set((s) => {
+            const db = s.db
+            const mr = db.materialRequests.find((m) => m.id === mrId)
+            if (!mr) return
+            mr.vendorId = vendorId
+            mr.expectedDelivery = expected
+            const vendor = db.orgs.find((o) => o.id === vendorId)?.name ?? 'supplier'
+            setMRStage(db, mr, 'vendor_confirmed', actor, `supplier ${vendor} confirmed, coming ${fmtDate(expected)}`)
+            notify(db, actor, mr.createdById, 'material', 'Supplier confirmed', `${mr.code}: ${vendor}, ${fmtDate(expected)}`, { kind: 'material_request', id: mr.id }, mr.projectId)
+          })
+        },
+
+        createPO: (input) => {
+          const actor = me()
+          let created!: PurchaseOrder
+          set((s) => {
+            const db = s.db
+            const total = input.lines.reduce((sum, l) => sum + l.qty * (l.unitPrice ?? 0), 0)
+            const pm = pmOf(db, input.projectId)
+            const approverId = total > EXEC_APPROVAL_LIMIT ? 'u-arvind' : pm
+            const selfApproved = approverId === actor
+            const po: PurchaseOrder = {
+              id: nextId(db, 'po'), code: nextCode(db, 'ORD'), createdById: actor, createdAt: nowISO(), total,
+              status: selfApproved ? 'approved' : 'pending', deliveryIds: [], ...input,
+            }
+            db.purchaseOrders.unshift(po)
+            const ref: RecordRef = { kind: 'purchase_order', id: po.id }
+            const vendor = db.orgs.find((o) => o.id === po.vendorId)?.name ?? ''
+            log(db, ref, po.projectId, actor, `made ${po.code} with ${vendor} for ${inr(total)}`)
+
+            for (const id of po.mrIds) {
+              const mr = db.materialRequests.find((m) => m.id === id)
+              if (!mr) continue
+              mr.poIds.push(po.id)
+              mr.vendorId = po.vendorId
+              mr.expectedDelivery = po.deliveryDate
+              setMRStage(db, mr, 'po_created', actor, `made ${po.code}`)
+            }
+
+            if (selfApproved) {
+              openDeliveries(db, po, actor)
+            } else {
+              const line = po.lines[0]
+              const approval: Approval = {
+                id: nextId(db, 'a'), code: nextCode(db, 'APPR'), type: 'purchase_order',
+                title: `Approve ${line.material.toLowerCase()} order`,
+                summary: `${num(line.qty)} ${line.unit} of ${line.spec} from ${vendor}.${total > EXEC_APPROVAL_LIMIT ? ' Above ₹10 lakh. Project head must approve.' : ''}`,
+                projectId: po.projectId, towerId: po.towerId, requestedById: actor, approverId, amount: total, subject: ref,
+                status: 'pending', due: addDays(todayIST(), 1), priority: 'high',
+                details: [{ label: 'Supplier', value: vendor }, { label: 'Delivery', value: fmtDate(po.deliveryDate) }],
+                related: po.mrIds.map((id) => ({ kind: 'material_request' as const, id })), createdAt: nowISO(),
+              }
+              db.approvals.unshift(approval)
+              notify(db, actor, approverId, 'approval', 'Approval needed', `${po.code}, ${inr(total)}`, { kind: 'approval', id: approval.id }, po.projectId)
+            }
+            created = po
+          })
+          return created
+        },
+
+        logDelivery: (id, input) => {
+          const actor = me()
+          set((s) => {
+            const db = s.db
+            const d = db.deliveries.find((x) => x.id === id)
+            if (!d) return
+            const ref: RecordRef = { kind: 'delivery', id }
+            const before = d.receivedQty
+            d.status = input.status
+            d.note = input.note || d.note
+            d.loggedById = actor
+            d.loggedAt = nowISO()
+            const mr = db.materialRequests.find((m) => m.id === d.mrId)
+            const po = db.purchaseOrders.find((p) => p.id === d.poId)
+            const pm = pmOf(db, d.projectId)
+
+            if (input.status === 'delayed' && input.expected) {
+              d.expected = input.expected
+              const delay = daysBetween(d.originalExpected, d.expected)
+              if (mr) mr.expectedDelivery = input.expected
+              log(db, ref, d.projectId, actor, `marked ${d.code} late by ${delay} days`)
+              notify(db, actor, pm, 'delivery', 'Delivery is late', `${d.code} ${d.material}, now ${fmtDate(d.expected)}`, ref, d.projectId)
+              if (mr) notify(db, actor, mr.createdById, 'delivery', 'Delivery is late', `${d.code} ${d.material}, now ${fmtDate(d.expected)}`, ref, d.projectId)
+            } else {
+              if (input.status === 'received') d.receivedQty = d.qty
+              else if (input.receivedQty !== undefined) d.receivedQty = input.receivedQty
+              const delta = d.receivedQty - before
+              const verb = input.status === 'received' ? 'received in full' : input.status === 'partial' ? 'received in part' : input.status === 'discrepancy' ? 'received, but the count is different' : 'updated'
+              log(db, ref, d.projectId, actor, `saved ${d.code} as ${verb}: ${num(d.receivedQty)} of ${num(d.qty)} ${d.unit}`)
+
+              if (delta > 0) {
+                const stock = db.stock.find(
+                  (x) => x.projectId === d.projectId && d.material.startsWith(x.material) && (!x.towerId || x.towerId === d.towerId),
+                )
+                if (stock) stock.onHand = Math.round((stock.onHand + toStockUnit(delta, d.unit, stock.unit)) * 10) / 10
+              }
+
+              if (mr) {
+                mr.receivedQty = latestReceipt(db, mr)
+                const full = mr.receivedQty >= mr.qty
+                const mrRef: RecordRef = { kind: 'material_request', id: mr.id }
+                setMRStage(db, mr, full ? 'fulfilled' : 'delivery', actor, full ? `marked ${mr.code} done` : `${num(mr.receivedQty)} of ${num(mr.qty)} ${mr.unit} received`)
+                notify(db, actor, mr.createdById, 'delivery', full ? 'Material request done' : 'Part of delivery received', `${mr.code} ${mr.material}`, mrRef, mr.projectId)
+                notify(db, actor, pm, 'delivery', input.status === 'discrepancy' ? 'Count is different' : 'Delivery saved', `${d.code} ${d.material}`, ref, d.projectId)
+              }
+              if (po) log(db, { kind: 'purchase_order', id: po.id }, po.projectId, actor, `saved delivery ${d.code}: ${num(d.receivedQty)} of ${num(d.qty)} ${d.unit}`)
+
+              for (const t of db.tasks) {
+                if (t.status !== 'done' && t.formAction?.form === 'delivery' && t.formAction.prefill?.deliveryId === id) {
+                  t.status = 'done'
+                  t.completedAt = nowISO()
+                  log(db, { kind: 'task', id: t.id }, t.projectId, actor, `done with ${d.code}`)
+                }
+              }
+
+              const enough = input.status === 'received' || d.receivedQty >= d.qty * 0.8
+              if (enough || input.status === 'partial') {
+                releaseBlocked(db, ref, actor, `${d.code} ${input.status === 'received' ? 'was received' : 'was received in part'}`)
+              }
+            }
+          })
+        },
+
+        decideApproval: (id, decision, note) => {
+          const actor = me()
+          set((s) => {
+            const db = s.db
+            const a = db.approvals.find((x) => x.id === id)
+            if (!a || a.status !== 'pending') return
+            // A pour card cannot be approved with checks still open
+            if (decision === 'approved' && a.checklist?.some((c) => !c.done)) return
+            a.status = decision
+            a.decidedAt = nowISO()
+            a.decidedById = actor
+            a.decisionNote = note || undefined
+            const ref: RecordRef = { kind: 'approval', id }
+            const verb = decision === 'approved' ? 'approved' : decision === 'rejected' ? 'rejected' : 'asked for changes on'
+            const override = actor !== a.approverId ? ` for ${userName(db, a.approverId)}` : ''
+            log(db, ref, a.projectId, actor, `${verb} this${override}${note ? `: "${note}"` : ''}`)
+            notify(db, actor, a.requestedById, 'approval', `${decision === 'approved' ? 'Approved' : decision === 'rejected' ? 'Rejected' : 'Changes needed'}`, a.title, ref, a.projectId)
+
+            const subject = a.subject
+            if (subject?.kind === 'purchase_order') {
+              const po = db.purchaseOrders.find((p) => p.id === subject.id)
+              if (po) {
+                po.status = decision
+                log(db, subject, po.projectId, actor, `${verb} ${po.code}`)
+                if (decision === 'approved') openDeliveries(db, po, actor)
+              }
+            }
+            if (subject?.kind === 'material_request') {
+              const mr = db.materialRequests.find((m) => m.id === subject.id)
+              if (mr) {
+                if (decision === 'approved') {
+                  setMRStage(db, mr, 'procurement', actor, `approved ${mr.code} and sent it to the purchase team`)
+                  notify(db, actor, mr.procurementId, 'material', 'New material request', `${mr.code} ${mr.material}, ${num(mr.qty)} ${mr.unit}`, subject, mr.projectId)
+                } else if (decision === 'rejected') {
+                  setMRStage(db, mr, 'rejected', actor, `rejected ${mr.code}${note ? `: "${note}"` : ''}`)
+                } else {
+                  setMRStage(db, mr, 'changes_requested', actor, `asked for changes on ${mr.code}${note ? `: "${note}"` : ''}`)
+                }
+                notify(db, actor, mr.createdById, 'material', `Material request: ${MR_STAGE_LABEL[mr.stage]}`, `${mr.code} ${mr.material}`, subject, mr.projectId)
+              }
+            }
+            if (subject?.kind === 'document' && decision === 'approved') {
+              const doc = db.documents.find((d) => d.id === subject.id)
+              if (doc) log(db, subject, doc.projectId, actor, `approved ${doc.name} ${doc.revision ?? ''} for the site`)
+            }
+            if (a.storePoId) syncStorePO(db, actor, a.storePoId, decision)
+            if (decision === 'approved') {
+              releaseBlocked(db, ref, actor, `${a.title.replace(/^Approve /, '')} was approved`)
+              // Money approved is money promised; extra work also raises the likely cost
+              const project = db.projects.find((p) => p.id === a.projectId)
+              if (project?.money && a.amount) {
+                project.money.committed += a.amount
+                if (a.type === 'change_order') project.money.likelyCost += a.amount
+              }
+            }
+          })
+        },
+
+        toggleCheck: (approvalId, checkId) => {
+          const actor = me()
+          set((s) => {
+            const db = s.db
+            const a = db.approvals.find((x) => x.id === approvalId)
+            const c = a?.checklist?.find((x) => x.id === checkId)
+            if (!a || !c || a.status !== 'pending') return
+            c.done = !c.done
+            c.byId = c.done ? actor : undefined
+            c.at = c.done ? nowISO() : undefined
+            log(db, { kind: 'approval', id: approvalId }, a.projectId, actor, `${c.done ? 'checked' : 'unchecked'} "${c.label}"`)
+            if (c.done && a.checklist!.every((x) => x.done)) {
+              notify(db, actor, a.approverId, 'approval', 'All checks done', `${a.title} is ready for you`, { kind: 'approval', id: approvalId }, a.projectId)
+            }
+          })
+        },
+
+        saveDPR: (input, draftId) => {
+          const actor = me()
+          let id = draftId
+          set((s) => {
+            const db = s.db
+            const existing = draftId ? db.dprs.find((d) => d.id === draftId) : undefined
+            if (existing) {
+              Object.assign(existing, input)
+            } else {
+              const d: DailyProgressReport = { id: nextId(db, 'dpr'), code: nextCode(db, 'RPT'), status: 'draft', createdById: actor, ...input }
+              db.dprs.unshift(d)
+              id = d.id
+            }
+          })
+          // Read back from the store: drafts from inside `set` are revoked once it returns
+          return get().db.dprs.find((d) => d.id === id)!
+        },
+
+        submitDPR: (input, draftId) => {
+          const actor = me()
+          let id = draftId
+          set((s) => {
+            const db = s.db
+            let d = draftId ? db.dprs.find((x) => x.id === draftId) : undefined
+            if (d) {
+              Object.assign(d, input)
+            } else {
+              d = { id: nextId(db, 'dpr'), code: nextCode(db, 'RPT'), status: 'draft', createdById: actor, ...input }
+              db.dprs.unshift(d)
+            }
+            d.status = 'submitted'
+            d.submittedAt = nowISO()
+            const ref: RecordRef = { kind: 'dpr', id: d.id }
+            const project = db.projects.find((p) => p.id === d!.projectId)
+            const tower = project?.towers.find((t) => t.id === d!.towerId)
+            // One report carries the whole day: progress, workers and photos land where they belong
+            for (const u of d.progressUpdates ?? []) {
+              const wp = db.workPackages.find((w) => w.id === u.workPackageId)
+              if (!wp || wp.progress === u.to) continue
+              wp.progress = u.to
+              log(db, { kind: 'work_package', id: wp.id }, wp.projectId, actor, `moved ${wp.name} from ${u.from}% to ${u.to}% in ${d.code}`)
+            }
+            if (d.crews?.length) {
+              const trades = d.crews.map((c) => ({ trade: db.orgs.find((o) => o.id === c.contractorId)?.name ?? 'Contractor', count: c.count }))
+              db.siteUpdates.unshift({
+                id: nextId(db, 'su'), code: nextCode(db, 'UPD'), type: 'workforce', title: `${tower?.name ?? 'Site'} workers, from ${d.code}`,
+                note: 'From the daily report.', projectId: d.projectId, towerId: d.towerId, byId: actor, at: nowISO(), trades, total: d.workforce,
+              })
+            }
+            d.photos.forEach((p) => {
+              db.documents.unshift({ id: nextId(db, 'doc'), name: p.name, size: p.size, category: 'Photo', projectId: d!.projectId, towerId: d!.towerId, uploadedById: actor, at: nowISO(), ref, thumb: p.thumb })
+            })
+            log(db, ref, d.projectId, actor, `sent ${d.code} for ${tower?.name ?? project?.shortName}`)
+            notify(db, actor, pmOf(db, d.projectId), 'dpr', 'Daily report sent', `${tower?.name ?? project?.shortName} daily report from ${userName(db, actor)}`, ref, d.projectId)
+            if (project) project.dprRequestedAt = undefined
+            id = d.id
+            // Whichever route the report came through, the task asking for it is done
+            for (const t of db.tasks) {
+              if (t.status !== 'done' && t.assigneeId === actor && t.formAction?.form === 'dpr' && t.projectId === d.projectId && (!t.towerId || t.towerId === d.towerId)) {
+                t.status = 'done'
+                t.completedAt = nowISO()
+                log(db, { kind: 'task', id: t.id }, t.projectId, actor, `done with ${d.code}`)
+              }
+            }
+          })
+          return get().db.dprs.find((d) => d.id === id)!
+        },
+
+        reviewDPR: (id, note) => {
+          const actor = me()
+          set((s) => {
+            const db = s.db
+            const d = db.dprs.find((x) => x.id === id)
+            if (!d) return
+            d.status = 'reviewed'
+            d.reviewedById = actor
+            d.reviewedAt = nowISO()
+            d.reviewNote = note || undefined
+            log(db, { kind: 'dpr', id }, d.projectId, actor, `checked ${d.code}`)
+            notify(db, actor, d.createdById, 'dpr', 'Daily report checked', `${d.code}${note ? `: ${note}` : ''}`, { kind: 'dpr', id }, d.projectId)
+          })
+        },
+
+        requestDPRs: (projectIds) => {
+          const actor = me()
+          set((s) => {
+            const db = s.db
+            for (const pid of projectIds) {
+              const p = db.projects.find((x) => x.id === pid)
+              if (!p) continue
+              p.dprRequestedAt = nowISO()
+              for (const sm of p.siteManagerIds) {
+                const task: Task = {
+                  id: nextId(db, 't'), code: nextCode(db, 'TASK'), title: `Send late daily report for ${p.shortName}`,
+                  description: 'No daily report for 2 days. Please send it today.',
+                  projectId: pid, assigneeId: sm, creatorId: actor, due: todayIST(), priority: 'high', status: 'todo',
+                  related: [], createdAt: nowISO(),
+                }
+                db.tasks.unshift(task)
+                log(db, { kind: 'task', id: task.id }, pid, actor, `asked ${userName(db, sm)} for a daily report`)
+                notify(db, actor, sm, 'dpr', 'Daily report asked for', p.name, { kind: 'task', id: task.id }, pid)
+              }
+              notify(db, actor, p.pmId, 'dpr', 'Daily report asked for', `${userName(db, actor)} asked ${p.shortName} for a report`, undefined, pid)
+            }
+          })
+        },
+
+        logProgress: (input) => {
+          const actor = me()
+          let upd!: SiteUpdate
+          set((s) => {
+            const db = s.db
+            const wp = db.workPackages.find((w) => w.id === input.workPackageId)
+            const from = wp?.progress ?? 0
+            if (wp) wp.progress = input.progress
+            const u: SiteUpdate = {
+              id: nextId(db, 'su'), code: nextCode(db, 'UPD'), type: 'progress',
+              title: `${wp?.name ?? 'Work'} progress changed`, note: input.note, projectId: input.projectId, towerId: input.towerId,
+              workPackageId: input.workPackageId, byId: actor, at: nowISO(), progress: { from, to: input.progress },
+            }
+            db.siteUpdates.unshift(u)
+            log(db, { kind: 'site_update', id: u.id }, u.projectId, actor, `changed ${wp?.name} progress from ${from}% to ${input.progress}%`)
+            upd = u
+          })
+          return upd
+        },
+
+
+
+        reassignWorkers: ({ fromId, toId, workers, note }) => {
+          const actor = me()
+          set((s) => {
+            const db = s.db
+            const from = db.workPackages.find((w) => w.id === fromId)
+            const to = db.workPackages.find((w) => w.id === toId)
+            if (!from || !to) return
+            from.workforce = Math.max(0, from.workforce - workers)
+            to.workforce += workers
+            const needed = to.slipSource?.workers ?? 0
+            if (to.forecastSlipDays && workers >= needed) {
+              const project = db.projects.find((p) => p.id === to.projectId)
+              if (project) {
+                project.plan.likelyFinish = addDays(project.plan.likelyFinish, -to.forecastSlipDays)
+                project.status = statusFromPlan(project)
+                log(db, undefined, project.id, actor, `brought the likely finish forward by ${to.forecastSlipDays} days`)
+              }
+              to.forecastSlipDays = undefined
+              to.slipSource = undefined
+              if (to.status === 'at_risk') to.status = 'on_track'
+            }
+            const text = `moved ${workers} workers from ${from.name} to ${to.name}${note ? `: "${note}"` : ''}`
+            log(db, { kind: 'work_package', id: to.id }, to.projectId, actor, text)
+            log(db, { kind: 'work_package', id: from.id }, from.projectId, actor, text)
+            notify(db, actor, to.managerId, 'assignment', `${workers} workers moved to ${to.name}`, `From ${from.name}`, { kind: 'work_package', id: to.id }, to.projectId)
+            notify(db, actor, from.managerId, 'assignment', `${workers} workers moved from ${from.name}`, `To ${to.name}`, { kind: 'work_package', id: from.id }, from.projectId)
+            const pm = pmOf(db, to.projectId)
+            notify(db, actor, pm, 'assignment', `${workers} workers moved`, `${from.name} to ${to.name}`, { kind: 'work_package', id: to.id }, to.projectId)
+          })
+        },
+
+        markInsightHandled: (id) => set((s) => { s.db.handledInsights.push(id) }),
+
+        sendMessage: ({ conversationId, body, replyToId, attachments = [], links = [] }) => {
+          const actor = me()
+          let msg!: Message
+          set((s) => {
+            const db = s.db
+            const convo = db.conversations.find((c) => c.id === conversationId)
+            if (!convo) return
+            const members = db.users.filter((u) => convo.memberIds.includes(u.id))
+            const mentions = members.filter((u) => body.includes(`@${u.name}`)).map((u) => u.id)
+            const m: Message = {
+              id: nextId(db, 'm'), conversationId, senderId: actor, body, at: nowISO(), replyToId, attachments, mentions, readBy: [actor], links,
+            }
+            db.messages.push(m)
+            attachments.forEach((a) => {
+              if (convo.projectId) {
+                const doc: OrbitDocument = { id: nextId(db, 'doc'), name: a.name, size: a.size, category: 'Other', projectId: convo.projectId, uploadedById: actor, at: nowISO() }
+                db.documents.unshift(doc)
+                const stored = m.attachments.find((x) => x.id === a.id)
+                if (stored) stored.docId = doc.id
+              }
+            })
+            mentions.forEach((u) => {
+              notify(db, actor, u, 'mention', `${userName(db, actor)} mentioned you`, `In ${convo.kind === 'dm' ? 'a personal chat' : convo.name}`, undefined, convo.projectId, conversationId)
+            })
+            if (replyToId) {
+              const parent = db.messages.find((x) => x.id === replyToId)
+              if (parent && !mentions.includes(parent.senderId)) {
+                notify(db, actor, parent.senderId, 'comment', `${userName(db, actor)} replied to you`, `In ${convo.kind === 'dm' ? 'a personal chat' : convo.name}`, undefined, convo.projectId, conversationId)
+              }
+            }
+            msg = m
+          })
+          return msg
+        },
+
+        markConversationRead: (id) => {
+          const actor = me()
+          set((s) => {
+            for (const m of s.db.messages) {
+              if (m.conversationId === id && !m.readBy.includes(actor)) m.readBy.push(actor)
+            }
+          })
+        },
+
+        createConversation: (input) => {
+          const actor = me()
+          let id!: ID
+          set((s) => {
+            const db = s.db
+            const memberIds = Array.from(new Set([actor, ...input.memberIds]))
+            if (input.kind === 'dm') {
+              const existing = db.conversations.find((c) => c.kind === 'dm' && c.memberIds.length === memberIds.length && memberIds.every((m) => c.memberIds.includes(m)))
+              if (existing) { id = existing.id; return }
+            }
+            const c: Conversation = {
+              id: nextId(db, 'c'), createdById: actor, createdAt: nowISO(),
+              group: input.kind === 'channel' ? (input.projectId ? 'Projects' : 'Company') : undefined,
+              ...input, memberIds,
+            }
+            db.conversations.push(c)
+            id = c.id
+          })
+          return get().db.conversations.find((c) => c.id === id)!
+        },
+
+        markNotificationRead: (id) => set((s) => {
+          const n = s.db.notifications.find((x) => x.id === id)
+          if (n) n.read = true
+        }),
+
+        markAllNotificationsRead: () => {
+          const actor = me()
+          set((s) => {
+            s.db.notifications.forEach((n) => { if (n.userId === actor) n.read = true })
+          })
+        },
+
+        addAskTurn: (turn) => set((s) => { s.db.ask[s.persona].push(turn) }),
+
+        markAskActionDone: (turnId, actionId, doneLabel, doneRef) => set((s) => {
+          const t = s.db.ask[s.persona].find((x) => x.id === turnId)
+          const a = t?.actions?.find((x) => x.id === actionId)
+          if (a) { a.doneLabel = doneLabel; a.doneRef = doneRef }
+        }),
+
+        clearAsk: () => set((s) => { s.db.ask[s.persona] = [] }),
+
+        buildAct: (fn) => {
+          const actor = me()
+          let out!: ReturnType<typeof fn>
+          set((s) => { out = fn(s.db, actor) })
+          return out
+        },
+      }
+    }),
+    {
+      name: STORAGE_KEY,
+      // Bumped whenever the seed changes shape, so stale demo state is discarded
+      version: 14,
+      migrate: (persisted, version) => (version < 14 ? (undefined as unknown as OrbitState) : (persisted as OrbitState)),
+      storage: EMBED ? createJSONStorage(() => memoryStorage()) : safeStorage,
+      partialize: (s) => ({ db: s.db, persona: s.persona, projectByPersona: s.projectByPersona, seedDate: s.seedDate }) as OrbitState,
+      merge: (persisted, current) => {
+        const p = persisted as Partial<OrbitState> | undefined
+        if (!p?.db) return current
+        // Keep the demo's "today" true: shift stored dates to the day it is opened
+        const today = todayIST()
+        const shift = p.seedDate ? daysBetween(p.seedDate, today) : 0
+        const db = shift > 0 ? rollForward(p.db, shift) : p.db
+        return {
+          ...current,
+          ...p,
+          db: withVillaChats(db),
+          seedDate: today,
+        }
+      },
+    },
+  ),
+)
+
+/** Demo data saved before the villa chats existed gets them added, without losing anything else */
+function withVillaChats(db: DB): DB {
+  const have = new Set(db.conversations.map((c) => c.id))
+  const add = seedVillaConversations().filter((c) => !have.has(c.id))
+  if (!add.length) return db
+  const ids = new Set(add.map((c) => c.id))
+  return { ...db, conversations: [...db.conversations, ...add], messages: [...db.messages, ...seedVillaMessages().filter((m) => ids.has(m.conversationId))] }
+}
+
+/** A PO that has cleared approval is expected on site */
+function openDeliveries(db: DB, po: PurchaseOrder, actor: ID) {
+  if (po.deliveryIds.length) return
+  const line = po.lines[0]
+  if (!line) return
+  const qty = po.lines.reduce((sum, l) => sum + l.qty, 0)
+  const mr = db.materialRequests.find((m) => po.mrIds.includes(m.id))
+  const d: Delivery = {
+    id: nextId(db, 'd'), code: nextCode(db, 'DEL'), projectId: po.projectId, towerId: po.towerId, poId: po.id, mrId: mr?.id,
+    vendorId: po.vendorId, material: `${line.material}, ${line.spec}`, qty, unit: line.unit, receivedQty: 0,
+    expected: po.deliveryDate, originalExpected: po.deliveryDate, status: 'expected',
+  }
+  db.deliveries.unshift(d)
+  po.deliveryIds.push(d.id)
+  if (mr) mr.deliveryIds.push(d.id)
+  log(db, { kind: 'delivery', id: d.id }, po.projectId, actor, `started ${d.code} for ${po.code}, coming ${fmtDate(d.expected)}`)
+}
+
+export function useCurrentUser(): User {
+  const persona = useOrbit((s) => s.persona)
+  const users = useOrbit((s) => s.db.users)
+  return users.find((u) => u.id === PERSONA_USER[persona])!
+}
+
+export type { ApprovalType, RecordKind }

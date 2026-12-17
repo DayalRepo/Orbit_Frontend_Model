@@ -1,0 +1,352 @@
+@import 'tailwindcss';
+@import '@fontsource-variable/inter';
+
+/*
+ * Orbit 2027 — warm neutral.
+ * Paper canvas, hairline structure, ink type. One interactive colour (tint),
+ * one voice colour for Orbit's own words (ai), orange for urgency alone.
+ * Every colour is a token that is redefined for dark below.
+ */
+
+@custom-variant dark (&:where([data-theme='dark'], [data-theme='dark'] *));
+
+@theme {
+  /* Surfaces */
+  --color-canvas: #f7f6f3;
+  --color-surface: #ffffff;
+  --color-raised: #ffffff;
+  --color-subtle: #f0eeea;
+  --color-hover: rgb(27 26 24 / 0.035);
+  --color-line: #e8e5df;
+  --color-line-strong: #d6d2ca;
+
+  /* Type */
+  --color-ink: #1b1a18;
+  --color-ink-2: #66625b;
+  --color-ink-3: #9e9a92;
+
+  /* Interactive: the one colour that means "you can tap this" */
+  --color-tint: #2563eb;
+  --color-tint-press: #1d4fd0;
+  --color-tint-soft: #edf2fd;
+  --color-tint-line: #c9d8fa;
+  --color-on-tint: #ffffff;
+
+  /* Orbit's voice: marks words the assistant wrote. Never a button. */
+  --color-ai: #7357d6;
+  --color-ai-soft: #f4f1fc;
+  --color-ai-line: #e2dbf7;
+
+  /* Semantics. Orange is reserved for urgency alone. */
+  --color-accent: #d25f0b;
+  --color-accent-soft: #fcefe4;
+  --color-ok: #1d8348;
+  --color-ok-soft: #e8f4ec;
+  --color-warn: #996a00;
+  --color-warn-soft: #fbf3dc;
+  --color-bad: #cc3a2c;
+  --color-bad-soft: #fcebe8;
+
+  /* Inverse (toasts, tooltips) and scrims */
+  --color-inverse: #1b1a18;
+  --color-on-inverse: #f7f6f3;
+  --color-scrim: rgb(24 22 19 / 0.28);
+
+  /* Chat */
+  --color-bubble-out: #e8eefc;
+  --color-bubble-in: #ffffff;
+
+  /* Files: folders are the interactive blue, sheets are paper */
+  --color-folder-back: #7ea6f2;
+  --color-folder-front: #a6c3f8;
+  --color-folder-glyph: #5580d8;
+  --color-paper: #ffffff;
+  --color-paper-fold: #efede8;
+  --color-paper-edge: #d6d2ca;
+
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-code: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, monospace;
+
+  --text-micro: 11px;
+  --text-micro--line-height: 14px;
+  --text-meta: 12px;
+  --text-meta--line-height: 16px;
+  --text-label: 13px;
+  --text-label--line-height: 19px;
+  --text-body: 14px;
+  --text-body--line-height: 21px;
+  --text-lead: 17px;
+  --text-lead--line-height: 26px;
+  --text-title: 20px;
+  --text-title--line-height: 26px;
+  --text-hero: 26px;
+  --text-hero--line-height: 32px;
+  --text-display: 28px;
+  --text-display--line-height: 32px;
+
+  --radius-control: 8px;
+  --radius-menu: 12px;
+  --radius-panel: 12px;
+  --radius-sheet: 16px;
+
+  /* Depth is a hairline, not a shadow. Floats get one soft, wide shadow. */
+  --shadow-card: 0 0 0 1px var(--color-line), 0 1px 2px rgb(27 26 24 / 0.03);
+  --shadow-float: 0 0 0 1px var(--color-line), 0 4px 12px -2px rgb(27 26 24 / 0.06), 0 20px 48px -12px rgb(27 26 24 / 0.16);
+  --shadow-fab: 0 8px 24px -6px color-mix(in oklab, var(--color-tint) 60%, transparent);
+
+  --animate-rise: rise 220ms cubic-bezier(0.32, 0.72, 0.22, 1);
+  --animate-fade: fade 160ms ease-out;
+  --animate-slide: slide 240ms cubic-bezier(0.32, 0.72, 0.22, 1);
+  --animate-pop: pop 160ms cubic-bezier(0.32, 0.72, 0.22, 1);
+  --animate-shimmer: shimmer 1.6s linear infinite;
+
+  @keyframes rise {
+    from { transform: translateY(12px); opacity: 0; }
+    to { transform: translateY(0); opacity: 1; }
+  }
+  @keyframes fade {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes slide {
+    from { transform: translateX(24px); opacity: 0.4; }
+    to { transform: translateX(0); opacity: 1; }
+  }
+  @keyframes pop {
+    from { transform: translateY(-4px) scale(0.98); opacity: 0; }
+    to { transform: translateY(0) scale(1); opacity: 1; }
+  }
+  @keyframes shimmer {
+    from { background-position: 200% 0; }
+    to { background-position: -200% 0; }
+  }
+}
+
+/* Six person hues: avatars and sender names. Soft fill + strong text. */
+:root {
+  color-scheme: light;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --keyboard-height: 0px;
+  --av-0-bg: #e9effd; --av-0-fg: #2552c7;
+  --av-1-bg: #e6f3eb; --av-1-fg: #1d7543;
+  --av-2-bg: #fbeee2; --av-2-fg: #a85410;
+  --av-3-bg: #f1ecfc; --av-3-fg: #6a47c4;
+  --av-4-bg: #fbeae8; --av-4-fg: #b23428;
+  --av-5-bg: #e3f2f3; --av-5-fg: #13707c;
+}
+
+/* Platform-specific typography, shadows, and native mobile tuning */
+:root.platform-ios {
+  --font-sans: -apple-system, 'SF Pro Text', 'SF Pro Display', 'Inter Variable', sans-serif;
+  --text-body: 15px;
+  --text-body--line-height: 21px;
+  --text-label: 13px;
+  --text-label--line-height: 18px;
+  --text-title: 20px;
+  --text-title--line-height: 25px;
+  --text-hero: 26px;
+  --text-hero--line-height: 32px;
+  --shadow-card: 0 0 0 0.5px var(--color-line), 0 1px 3px rgb(27 26 24 / 0.04);
+  --shadow-float: 0 0 0 0.5px var(--color-line), 0 10px 32px rgb(0 0 0 / 0.16);
+  --shadow-fab: 0 8px 24px -6px color-mix(in oklab, var(--color-tint) 55%, transparent);
+}
+
+:root.platform-android {
+  --font-sans: 'Roboto', 'Inter Variable', system-ui, sans-serif;
+  --text-body: 14px;
+  --text-body--line-height: 20px;
+  --text-label: 14px;
+  --text-label--line-height: 20px;
+  --text-title: 20px;
+  --text-title--line-height: 26px;
+  --text-hero: 24px;
+  --text-hero--line-height: 32px;
+  --shadow-card: 0 0 0 1px var(--color-line), 0 1px 2px rgb(27 26 24 / 0.06);
+  --shadow-float: 0 0 0 1px var(--color-line), 0 4px 12px rgb(0 0 0 / 0.12), 0 12px 28px rgb(0 0 0 / 0.16);
+  --shadow-fab: 0 4px 10px rgb(0 0 0 / 0.22), 0 2px 4px rgb(0 0 0 / 0.12);
+}
+
+:root.platform-ios[data-theme='dark'] {
+  --shadow-card: 0 0 0 0.5px var(--color-line), 0 1px 3px rgb(0 0 0 / 0.28);
+  --shadow-float: 0 0 0 0.5px var(--color-line-strong), 0 12px 36px rgb(0 0 0 / 0.55);
+}
+
+:root.platform-android[data-theme='dark'] {
+  --shadow-card: 0 0 0 1px var(--color-line), 0 1px 3px rgb(0 0 0 / 0.35);
+  --shadow-float: 0 0 0 1px var(--color-line-strong), 0 8px 20px -2px rgb(0 0 0 / 0.45), 0 18px 40px -6px rgb(0 0 0 / 0.6);
+}
+
+/* Dark: warm charcoal, same structure. */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --color-canvas: #131312;
+  --color-surface: #1a1a18;
+  --color-raised: #21211f;
+  --color-subtle: #262523;
+  --color-hover: rgb(236 235 231 / 0.045);
+  --color-line: #2d2c29;
+  --color-line-strong: #3d3b37;
+
+  --color-ink: #ecebe7;
+  --color-ink-2: #a5a29b;
+  --color-ink-3: #6f6c66;
+
+  --color-tint: #5b84f6;
+  --color-tint-press: #4a72e6;
+  --color-tint-soft: #1c2438;
+  --color-tint-line: #2c3b62;
+  --color-on-tint: #ffffff;
+
+  --color-ai: #a891f7;
+  --color-ai-soft: #221e33;
+  --color-ai-line: #3a3157;
+
+  --color-accent: #f08d40;
+  --color-accent-soft: #33241a;
+  --color-ok: #56c487;
+  --color-ok-soft: #172a1f;
+  --color-warn: #e3b450;
+  --color-warn-soft: #2e2716;
+  --color-bad: #f06b5d;
+  --color-bad-soft: #36201d;
+
+  --color-inverse: #ecebe7;
+  --color-on-inverse: #1a1a18;
+  --color-scrim: rgb(0 0 0 / 0.55);
+
+  --color-bubble-out: #1f2a44;
+  --color-bubble-in: #21211f;
+
+  --color-folder-back: #3d5fb6;
+  --color-folder-front: #5a7fe4;
+  --color-folder-glyph: #2f4c9b;
+  --color-paper: #4a4843;
+  --color-paper-fold: #5f5c56;
+  --color-paper-edge: #6a675f;
+
+  --shadow-card: 0 0 0 1px var(--color-line);
+  --shadow-float: 0 0 0 1px var(--color-line-strong), 0 8px 20px -4px rgb(0 0 0 / 0.4), 0 24px 56px -12px rgb(0 0 0 / 0.55);
+
+  --av-0-bg: #1f2840; --av-0-fg: #8fb0ff;
+  --av-1-bg: #182b20; --av-1-fg: #6fd19a;
+  --av-2-bg: #33241a; --av-2-fg: #f2a465;
+  --av-3-bg: #261f3a; --av-3-fg: #b9a4fb;
+  --av-4-bg: #36201d; --av-4-fg: #f58c80;
+  --av-5-bg: #162c2e; --av-5-fg: #6fcfd9;
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    /* cv05 and cv08 tell l, I and 1 apart: codes like L12, TASK-1031 stay readable */
+    font-feature-settings: 'cv05', 'cv08';
+  }
+  html, body, #root {
+    height: 100%;
+  }
+  body {
+    background: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 14px;
+    line-height: 21px;
+    letter-spacing: -0.008em;
+    overflow-x: hidden;
+    overscroll-behavior-y: none;
+  }
+  h1, h2, h3 {
+    letter-spacing: -0.018em;
+  }
+  ::selection {
+    background: var(--color-tint-soft);
+    color: var(--color-ink);
+  }
+  button, [role='button'], a {
+    cursor: pointer;
+    touch-action: manipulation;
+    -webkit-tap-highlight-color: transparent;
+  }
+  :root[data-native='true'] button,
+  :root[data-native='true'] nav,
+  :root[data-native='true'] header {
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  :root.keyboard-open .mobile-bottom-chrome {
+    display: none !important;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-tint);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+  /* 16px on touch widths stops iOS zooming into focused inputs */
+  @media (max-width: 767px) {
+    input, select, textarea {
+      font-size: 16px !important;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 1ms !important;
+      transition-duration: 1ms !important;
+    }
+  }
+}
+
+@utility font-code {
+  font-family: var(--font-code);
+  font-feature-settings: 'cv05', 'cv08';
+  font-variant-numeric: tabular-nums;
+}
+@utility tnum {
+  font-family: var(--font-code);
+  font-feature-settings: 'cv05', 'cv08';
+  font-variant-numeric: tabular-nums;
+}
+@utility no-scrollbar {
+  scrollbar-width: none;
+  &::-webkit-scrollbar {
+    display: none;
+  }
+}
+@utility pb-safe {
+  padding-bottom: var(--safe-bottom);
+}
+@utility pt-safe {
+  padding-top: var(--safe-top);
+}
+@utility shadow-fab {
+  box-shadow: var(--shadow-fab);
+}
+/* Orbit is working: a soft sweep across the line it is writing */
+@utility ai-shimmer {
+  background-image: linear-gradient(90deg, var(--color-ink-3) 0%, var(--color-ink-3) 40%, var(--color-ai) 50%, var(--color-ink-3) 60%, var(--color-ink-3) 100%);
+  background-size: 200% 100%;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  animation: var(--animate-shimmer);
+}
+
+/* Guided tour: the lit-up part breathes when it wants a tap; the card shakes when the page is tapped instead */
+@keyframes tour-pulse {
+  0%, 100% { outline: 0 solid color-mix(in oklab, var(--color-tint) 55%, transparent); }
+  50% { outline: 6px solid color-mix(in oklab, var(--color-tint) 0%, transparent); }
+}
+@keyframes tour-nudge {
+  0%, 100% { translate: 0 0; }
+  25% { translate: -5px 0; }
+  75% { translate: 5px 0; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .tour-pulse { animation: tour-pulse 1.4s ease-in-out infinite; outline-offset: 2px; }
+  .tour-nudge { animation: tour-nudge 220ms ease-in-out; }
+}

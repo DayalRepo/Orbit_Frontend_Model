@@ -110,7 +110,7 @@ export function AskPage() {
         <div ref={end} className="scroll-mb-32 md:scroll-mb-28" />
       </div>
 
-      <div className="sticky bottom-[calc(58px+env(safe-area-inset-bottom))] -mx-4 border-t border-line bg-canvas/90 px-4 py-3 backdrop-blur-xl md:bottom-0 md:mx-0 md:border-t-0 md:bg-gradient-to-t md:from-canvas md:from-70% md:to-transparent md:px-0 md:pb-5 md:pt-6 md:backdrop-blur-none">
+      <div className="ask-composer sticky bottom-[calc(58px+var(--safe-bottom))] -mx-4 border-t border-line bg-canvas/90 px-4 py-3 backdrop-blur-xl md:bottom-0 md:mx-0 md:border-t-0 md:bg-gradient-to-t md:from-canvas md:from-70% md:to-transparent md:px-0 md:pb-5 md:pt-6 md:backdrop-blur-none">
         <form
           onSubmit={(e) => {
             e.preventDefault()

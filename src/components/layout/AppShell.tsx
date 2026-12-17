@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
+import { Network } from '@capacitor/network'
 import { Plus, Search, WifiOff } from 'lucide-react'
 import { Link, Outlet, useLocation, useMatch, useSearchParams } from 'react-router-dom'
 import { IconButton } from '@/components/ui/controls'
 import { getPlatformIconSpec } from '@/components/ui/Icon'
 import { OrbitLogo } from '@/components/ui/ArchMark'
 import { hapticLight, hapticMedium } from '@/platform/haptics'
+import { isNativePlatform } from '@/platform/runtime'
 import { Avatar } from '@/components/ui/display'
 import { ActionSheet, Toaster } from '@/components/ui/overlays'
 import { parseRecordParam } from '@/components/records/useRecord'
@@ -41,14 +43,25 @@ function OfflineBanner() {
     const off = () => setOnline(false)
     window.addEventListener('online', on)
     window.addEventListener('offline', off)
+
+    let removeNet: (() => void) | undefined
+    if (isNativePlatform()) {
+      void Network.getStatus().then((s) => setOnline(s.connected)).catch(() => {})
+      const handle = Network.addListener('networkStatusChange', (s) => setOnline(s.connected))
+      removeNet = () => {
+        void handle.then((h) => h.remove()).catch(() => {})
+      }
+    }
+
     return () => {
       window.removeEventListener('online', on)
       window.removeEventListener('offline', off)
+      removeNet?.()
     }
   }, [])
   if (online) return null
   return (
-    <div role="status" className="flex items-center justify-center gap-2 bg-warn-soft px-4 py-2 text-meta font-semibold text-warn">
+    <div role="status" className="pt-safe flex items-center justify-center gap-2 bg-warn-soft px-4 py-2 text-meta font-semibold text-warn">
       <WifiOff size={14} /> No internet. Your work is saved on this phone.
     </div>
   )
@@ -221,7 +234,7 @@ export function AppShell() {
         {!hideMobileChrome && <MobileHeader />}
         <DesktopTopBar />
         {!hideMobileChrome && <MobileProjectBar />}
-        <main className={cn('min-w-0 flex-1', !hideMobileChrome && 'pb-[calc(72px+env(safe-area-inset-bottom))] md:pb-0')}>
+        <main className={cn('min-w-0 flex-1', !hideMobileChrome && 'pb-[calc(72px+var(--safe-bottom))] md:pb-0')}>
           <Outlet />
         </main>
       </div>

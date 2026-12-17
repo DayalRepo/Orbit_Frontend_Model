@@ -279,6 +279,9 @@
   :root.keyboard-open .mobile-bottom-chrome {
     display: none !important;
   }
+  :root.keyboard-open .ask-composer {
+    bottom: 0 !important;
+  }
   button:disabled {
     cursor: not-allowed;
   }

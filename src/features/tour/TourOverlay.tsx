@@ -395,7 +395,7 @@ function MapScreen({ tour, ctx }: { tour: Tour; ctx: TourCtx }) {
       <div className="min-h-0 flex-1 overflow-y-auto px-5 py-5 md:px-7">
         <FlowMap tour={tour} onPick={(chapter, step) => t.go(chapter, step)} />
       </div>
-      <div className="flex items-center gap-2 border-t border-line bg-surface px-5 py-3 pb-[max(12px,env(safe-area-inset-bottom))] md:px-7">
+      <div className="flex items-center gap-2 border-t border-line bg-surface px-5 py-3 pb-[max(12px,var(--safe-bottom))] md:px-7">
         <p className="mr-auto text-meta text-ink-3 max-md:hidden">About {tour.minutes} minutes. Open it again from the ? at the top.</p>
         <Button onClick={t.end} className="max-md:flex-1">Not now</Button>
         {midway && <Button onClick={() => t.setPhase('step')} className="max-md:flex-1">Back to part {t.chapter + 1}</Button>}

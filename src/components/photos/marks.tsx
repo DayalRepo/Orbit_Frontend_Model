@@ -231,7 +231,7 @@ export function PhotoMarkup({ photo, me, onSave, onClose }: { photo: Photo; me: 
             </li>
           ))}
         </ol>
-        <div className="flex justify-end gap-2 border-t border-white/10 px-4 py-3 pb-[max(12px,env(safe-area-inset-bottom))]">
+        <div className="flex justify-end gap-2 border-t border-white/10 px-4 py-3 pb-[max(12px,var(--safe-bottom))]">
           <Button onClick={onClose} className="!bg-white/10 !text-white !shadow-none hover:!bg-white/15">Cancel</Button>
           <Button variant="primary" disabled={!changed} onClick={() => { onSave(marks.map((m) => ({ ...m, comment: m.comment?.trim() || undefined }))); onClose() }}>Save marks</Button>
         </div>

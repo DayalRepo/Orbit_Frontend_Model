@@ -363,7 +363,7 @@ function Thread({ convo, scope }: { convo: Conversation; scope: Scope }) {
   return (
     <>
       <div className="relative flex min-w-0 flex-1 flex-col bg-canvas">
-        <div className="flex items-center gap-1.5 border-b border-line bg-surface px-2 py-1.5 pt-[max(6px,env(safe-area-inset-top))] md:px-5 md:py-2">
+        <div className="flex items-center gap-1.5 border-b border-line bg-surface px-2 py-1.5 pt-[max(6px,var(--safe-top))] md:px-5 md:py-2">
           <Link to="/chat" aria-label="Back to chats" className="flex size-10 shrink-0 items-center justify-center rounded-control text-ink md:hidden">
             <ArrowLeft size={21} />
           </Link>
@@ -886,7 +886,7 @@ function Composer({ convo, scope, replyTo, onClearReply }: { convo: Conversation
   }
 
   return (
-    <div className="relative border-t border-line bg-subtle/50 px-2.5 py-2 pb-[max(10px,env(safe-area-inset-bottom))] md:px-4">
+    <div className="relative border-t border-line bg-subtle/50 px-2.5 py-2 pb-[max(10px,var(--safe-bottom))] md:px-4">
       {matches.length > 0 && (
         <div className="absolute inset-x-3 bottom-full mb-1 overflow-hidden rounded-menu bg-surface shadow-float md:inset-x-5" role="listbox" aria-label="Name a person">
           {matches.map((u) => (

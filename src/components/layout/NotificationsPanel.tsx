@@ -54,7 +54,7 @@ function Panel({ onClose }: { onClose: () => void }) {
 
   return (
     <Drawer label="What's new" onClose={onClose}>
-      <div className="flex items-center gap-2 border-b border-line px-5 py-3 pt-[max(12px,env(safe-area-inset-top))]">
+      <div className="flex items-center gap-2 border-b border-line px-5 py-3 pt-[max(12px,var(--safe-top))]">
         <h2 className="flex-1 text-[15px] font-semibold">What's new</h2>
         {unread > 0 && (
           <Button variant="ghost" size="sm" onClick={markAll}>

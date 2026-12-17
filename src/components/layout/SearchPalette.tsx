@@ -95,7 +95,7 @@ function Palette({ onClose }: { onClose: () => void }) {
   return createPortal(
     <div className="fixed inset-0 z-50 flex animate-fade justify-center bg-scrim md:items-start md:p-[12vh_24px_24px]" role="dialog" aria-modal="true" aria-label="Ask Orbit or search" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div className="flex h-full w-full flex-col bg-surface md:h-auto md:max-h-[64vh] md:max-w-[620px] md:animate-pop md:rounded-sheet md:shadow-float">
-        <div className="flex items-center gap-2.5 border-b border-line px-4 pt-[env(safe-area-inset-top)]">
+        <div className="flex items-center gap-2.5 border-b border-line px-4 pt-[var(--safe-top)]">
           <OrbitMark size={18} className="text-ink" />
           <input
             autoFocus

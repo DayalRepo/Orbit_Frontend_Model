@@ -1,15 +1,16 @@
 import { lazy, Suspense, type ReactNode } from 'react'
 import { createBrowserRouter, Navigate, RouterProvider } from 'react-router-dom'
 import { AppShell } from '@/components/layout/AppShell'
+import { AuthGate } from '@/features/auth/AuthGate'
 import { HomePage } from '@/features/home/HomePage'
 
 const AskPage = lazy(() => import('@/features/ask-orbit/AskPage').then((m) => ({ default: m.AskPage })))
+const AdminPage = lazy(() => import('@/features/admin/AdminPage').then((m) => ({ default: m.AdminPage })))
 const ChatPage = lazy(() => import('@/features/chat/ChatPage').then((m) => ({ default: m.ChatPage })))
 const ProjectsPage = lazy(() => import('@/features/projects/ProjectsPage').then((m) => ({ default: m.ProjectsPage })))
 const ProjectWorkspace = lazy(() => import('@/features/projects/ProjectWorkspace').then((m) => ({ default: m.ProjectWorkspace })))
 const WorkPage = lazy(() => import('@/features/work/WorkPage').then((m) => ({ default: m.WorkPage })))
 const InsightsPage = lazy(() => import('@/features/insights/InsightsPage').then((m) => ({ default: m.InsightsPage })))
-const DevVideoPage = lazy(() => import('@/features/dev-video/DevVideoPage').then((m) => ({ default: m.DevVideoPage })))
 const UnitPage = lazy(() => import('@/features/build/UnitPage').then((m) => ({ default: m.UnitPage })))
 
 function opening(page: ReactNode) {
@@ -17,14 +18,17 @@ function opening(page: ReactNode) {
 }
 
 const router = createBrowserRouter([
-  // The handover video for the backend developer: outside the shell, it frames the app itself
-  { path: '/dev-video', element: opening(<DevVideoPage />) },
   {
     path: '/',
-    element: <AppShell />,
+    element: (
+      <AuthGate>
+        <AppShell />
+      </AuthGate>
+    ),
     children: [
       { index: true, element: <Navigate to="/home" replace /> },
       { path: 'home', element: <HomePage /> },
+      { path: 'admin', element: opening(<AdminPage />) },
       { path: 'projects', element: opening(<ProjectsPage />) },
       { path: 'projects/:projectId', element: opening(<ProjectWorkspace />) },
       { path: 'projects/:projectId/units/:unitId', element: opening(<UnitPage />) },

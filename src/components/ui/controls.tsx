@@ -4,7 +4,7 @@ import { cn } from '@/utils/format'
 import { hapticLight, hapticSelection } from '@/platform/haptics'
 import { getPlatformIconSpec } from './Icon'
 
-type Variant = 'primary' | 'secondary' | 'ghost' | 'critical'
+type Variant = 'primary' | 'secondary' | 'ghost' | 'critical' | 'danger'
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: Variant
@@ -18,6 +18,7 @@ const VARIANT: Record<Variant, string> = {
   secondary: 'bg-surface text-ink shadow-[0_0_0_1px_var(--color-line-strong)] hover:bg-subtle disabled:text-ink-3',
   ghost: 'text-tint hover:bg-tint-soft disabled:text-ink-3',
   critical: 'bg-bad text-on-tint hover:brightness-95 disabled:opacity-60',
+  danger: 'bg-bad text-on-tint hover:brightness-95 disabled:opacity-60',
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
@@ -30,7 +31,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       type={type}
       disabled={disabled || loading}
       onClick={(e) => {
-        if (variant === 'primary' || variant === 'critical') hapticLight()
+        if (variant === 'primary' || variant === 'critical' || variant === 'danger') hapticLight()
         onClick?.(e)
       }}
       className={cn(

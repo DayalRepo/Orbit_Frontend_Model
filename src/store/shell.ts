@@ -1,7 +1,6 @@
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
 import type { ID, RecordRef } from '@/types'
-import { EMBED, memoryStorage } from '@/app/embed'
 
 /** Something the person opened, so they can get back to it in one click */
 export type RecentEntry =
@@ -57,7 +56,6 @@ export const useShell = create<ShellState>()(
     {
       name: 'orbit-shell',
       storage: createJSONStorage(() => {
-        if (EMBED) return memoryStorage()
         try {
           localStorage.setItem('orbit-shell-probe', '1')
           localStorage.removeItem('orbit-shell-probe')

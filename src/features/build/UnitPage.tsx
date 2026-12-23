@@ -1,19 +1,24 @@
-import { useEffect } from 'react'
+import { lazy, Suspense, useEffect } from 'react'
 import { ArrowLeft, Package } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Button, IconButton } from '@/components/ui/controls'
 import { Empty, Panel, Section } from '@/components/ui/display'
+import { AttachmentGallery } from '@/components/media/AttachmentGallery'
 import { useOrbit } from '@/store/useOrbitStore'
 import { fmtQty, unitUse } from '@/store/stores'
 import { cn, fmtDate } from '@/utils/format'
 import { useScope } from '@/utils/scope'
 import { openMaterialRequest } from '@/features/stores/ui'
 import { RequestRow } from '@/features/stores/StoresSection'
-import { currentOf, useBuildIndex, wordsOf } from './model'
+import { currentOf, isTowerSite, useBuildIndex, wordsOf } from './model'
 import { SiteMap } from './SiteMap'
 import { PhotoStrip } from './InspectionSheet'
 import { InspectionRow } from './QualitySection'
 import { UnitHeader, UnitNow, UnitSequence } from './UnitDrawer'
+
+const Unit3DViewer = lazy(() =>
+  import('@/features/site-3d/components/Unit3DViewer').then((m) => ({ default: m.Unit3DViewer })),
+)
 
 /** Everything about one villa: where it is, its QC history, and the material it has had against its BOQ share */
 export function UnitPage() {
@@ -50,22 +55,39 @@ export function UnitPage() {
   const w = wordsOf(ix)
   const photos = inspections.flatMap((i) => i.photos.filter((p) => p.thumb)).slice(0, 8)
   const near = (u: typeof unit) => !unit.floor || Math.abs((u.floor ?? 0) - unit.floor) <= 3
+  const unitNcrs = (db.ncrs ?? []).filter((n) => n.unitId === unit.id && n.status !== 'closed' && n.status !== 'void')
+  const towerSite = isTowerSite(ix)
 
   return (
     <div className="mx-auto w-full max-w-[1160px] px-4 py-4 max-md:pb-28 md:px-8 md:py-7">
       <IconButton label={`Back to ${w.many}`} onClick={() => nav(`/projects/${project.id}/units`)} className="-ml-2 mb-1 md:hidden"><ArrowLeft size={18} /></IconButton>
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_400px] lg:gap-8">
-        <div className="min-w-0 rounded-panel bg-surface p-4 shadow-card md:p-5">
-          <UnitHeader unit={unit} ix={ix} />
-          {photos.length > 0 && (
-            <div className="mt-4 border-t border-line pt-4">
-              <p className="mb-2 text-meta font-medium text-ink-3">Photos</p>
-              <PhotoStrip photos={photos} size={88} />
-            </div>
-          )}
+        <div className="min-w-0 space-y-4">
+          <div className="rounded-panel bg-surface p-4 shadow-card md:p-5">
+            <UnitHeader unit={unit} ix={ix} />
+            {photos.length > 0 && (
+              <div className="mt-4 border-t border-line pt-4">
+                <p className="mb-2 text-meta font-medium text-ink-3">Photos</p>
+                <PhotoStrip photos={photos} size={88} />
+              </div>
+            )}
+          </div>
+          <Suspense fallback={<div className="flex h-[300px] items-center justify-center rounded-panel bg-subtle text-label text-ink-2">Loading 3D villa model…</div>}>
+            <Unit3DViewer
+              unit={unit}
+              totalStages={ix.stages.length}
+              activeStageName={stage?.name}
+              statusLabel={cur ? cur.state.replace('_', ' ') : 'Completed'}
+              isTowerFloor={towerSite}
+              ncrCount={unitNcrs.length}
+            />
+          </Suspense>
         </div>
         <Section title="Where it is" action={<Link to={`/projects/${project.id}/units`} className="text-label font-medium text-tint hover:underline">All {w.many}</Link>} className="min-w-0">
           <SiteMap ix={ix} zones={[unit.zoneId]} only={near} focus={unit.id} dense legend={false} onOpen={(u) => nav(`/projects/${project.id}/units/${u.id}`)} />
+          <div className="mt-4">
+            <AttachmentGallery projectId={project.id} entityKind="unit" entityId={unit.id} />
+          </div>
         </Section>
       </div>
 

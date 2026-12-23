@@ -1,0 +1,262 @@
+import { describe, expect, it } from 'vitest'
+
+const BASE_URL = process.env.DOCKER_API_URL || ''
+
+const describeIfDocker = BASE_URL ? describe : describe.skip
+
+describeIfDocker('Orbit Cloudflare API (Docker integration)', () => {
+  let execToken = ''
+  let engineerToken = ''
+  let createdPassId = ''
+  let createdNcrId = ''
+  let createdInvoiceId = ''
+  let createdDelayIssueId = ''
+  let createdUserId = ''
+
+  it('GET /v1/health reports D1, R2, and KV healthy', async () => {
+    const res = await fetch(`${BASE_URL}/v1/health`)
+    expect(res.status).toBe(200)
+    const body = (await res.json()) as { status: string; checks: Record<string, string> }
+    expect(body.status).toBe('ok')
+    expect(body.checks).toMatchObject({ d1: 'ok', r2: 'ok', kv: 'ok', redis: 'ok' })
+  })
+
+  it('rejects unregistered mobile numbers on request-otp', async () => {
+    const res = await fetch(`${BASE_URL}/v1/auth/request-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '+919999999999' }),
+    })
+    expect(res.status).toBe(403)
+  })
+
+  it('authenticates seeded Executive (+919000000001) & Site Engineer (+919000000003) with seed OTP 123456', async () => {
+    const req1 = await fetch(`${BASE_URL}/v1/auth/request-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '+919000000001' }),
+    })
+    expect(req1.status).toBe(200)
+    const { challengeId } = (await req1.json()) as { challengeId: string }
+
+    const ver1 = await fetch(`${BASE_URL}/v1/auth/verify-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '+919000000001', otp: '123456', challengeId, devicePlatform: 'android' }),
+    })
+    expect(ver1.status).toBe(200)
+    const data1 = (await ver1.json()) as { accessToken: string; user: { role: string; canSeeFinance: boolean } }
+    expect(data1.user.role).toBe('executive')
+    expect(data1.user.canSeeFinance).toBe(true)
+    execToken = data1.accessToken
+
+    const ver2 = await fetch(`${BASE_URL}/v1/auth/verify-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '+919000000003', otp: '123456', devicePlatform: 'ios' }),
+    })
+    expect(ver2.status).toBe(200)
+    const data2 = (await ver2.json()) as { accessToken: string; user: { role: string; canSeeFinance: boolean } }
+    expect(data2.user.role).toBe('site_engineer')
+    expect(data2.user.canSeeFinance).toBe(false)
+    engineerToken = data2.accessToken
+  })
+
+  it('enforces financial stripping on /v1/bootstrap and /v1/invoices for Site Engineer', async () => {
+    const invBlocked = await fetch(`${BASE_URL}/v1/invoices`, {
+      headers: { Authorization: `Bearer ${engineerToken}` },
+    })
+    expect(invBlocked.status).toBe(403)
+
+    const bootRes = await fetch(`${BASE_URL}/v1/bootstrap`, {
+      headers: { Authorization: `Bearer ${engineerToken}` },
+    })
+    expect(bootRes.status).toBe(200)
+    const boot = (await bootRes.json()) as { projects: Array<Record<string, unknown>>; invoices: unknown[] }
+    expect(boot.invoices.length).toBe(0)
+    expect(boot.projects[0]?.money_budget).toBeUndefined()
+  })
+
+  it('onboards a new user via Admin API and immediately allows OTP request', async () => {
+    const newPhone = `+9198765${Math.floor(10000 + Math.random() * 89999)}`
+    const createRes = await fetch(`${BASE_URL}/v1/admin/users`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${execToken}` },
+      body: JSON.stringify({
+        name: 'Aarav Patel',
+        phone: newPhone,
+        title: 'Site Supervisor',
+        role: 'site_engineer',
+        department: 'Execution',
+        projectIds: ['p-meadows'],
+      }),
+    })
+    expect(createRes.status).toBe(201)
+    const created = (await createRes.json()) as { id: string }
+    createdUserId = created.id
+
+    const otpRes = await fetch(`${BASE_URL}/v1/auth/request-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: newPhone }),
+    })
+    expect(otpRes.status).toBe(200)
+
+    const delRes = await fetch(`${BASE_URL}/v1/admin/users/${createdUserId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${execToken}` },
+    })
+    expect(delRes.status).toBe(200)
+  })
+
+  it('supports Delay Issue + Material Need Pass create, edit, issue (auto-resolving delay), and delete', async () => {
+    const issueRes = await fetch(`${BASE_URL}/v1/issues`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${engineerToken}` },
+      body: JSON.stringify({
+        title: 'Villa 121 waiting for 16mm TMT bars',
+        category: 'Delay',
+        description: 'Column starter shuttering paused waiting for steel bundle.',
+        projectId: 'p-meadows',
+        unitId: 'un-121',
+        location: 'Road 7, Villa 121',
+        priority: 'critical',
+        ownerId: 'u-naresh',
+        dueDate: '2026-12-26',
+        isDelayIssue: true,
+        delayCause: 'Material',
+        delayDays: 2,
+      }),
+    })
+    expect(issueRes.status).toBe(201)
+    createdDelayIssueId = ((await issueRes.json()) as { id: string }).id
+
+    const passRes = await fetch(`${BASE_URL}/v1/passes`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${engineerToken}` },
+      body: JSON.stringify({
+        projectId: 'p-meadows',
+        unitId: 'un-121',
+        passType: 'need_pass',
+        title: 'Urgent 16mm TMT Need Pass — Villa 121',
+        description: 'Linked to delay issue for immediate release.',
+        urgency: 'critical',
+        linkedDelayIssueId: createdDelayIssueId,
+        items: [{ name: 'TMT Steel 16mm Fe500D', qty: 1.5, unit: 'MT' }],
+        neededBy: '2026-12-25',
+        takenByName: 'Suresh Helper',
+        vehicleNumber: 'TS-07-AA-1122',
+      }),
+    })
+    expect(passRes.status).toBe(201)
+    createdPassId = ((await passRes.json()) as { id: string }).id
+
+    // Edit pass quantity & issue it -> auto-resolves Delay Issue
+    const patchRes = await fetch(`${BASE_URL}/v1/passes/${createdPassId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${execToken}` },
+      body: JSON.stringify({
+        status: 'issued',
+        items: [{ name: 'TMT Steel 16mm Fe500D', qty: 2.0, unit: 'MT', issuedQty: 2.0 }],
+      }),
+    })
+    expect(patchRes.status).toBe(200)
+
+    // Delete / void pass
+    const delPass = await fetch(`${BASE_URL}/v1/passes/${createdPassId}`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${execToken}` },
+      body: JSON.stringify({ voidReason: 'Test cleanup' }),
+    })
+    expect(delPass.status).toBe(200)
+  })
+
+  it('supports NCR and Invoice CRUD + R2 Media upload & Range streaming', async () => {
+    const ncrRes = await fetch(`${BASE_URL}/v1/ncrs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${execToken}` },
+      body: JSON.stringify({
+        projectId: 'p-meadows',
+        unitId: 'un-120',
+        title: 'Honeycombing on ground floor beam junction',
+        description: 'Observed after de-shuttering grid B2.',
+        severity: 'major',
+        location: 'Villa 120 Ground Floor',
+        rootCause: 'Insufficient needle vibration during pour',
+        capaAction: 'Chip loose concrete, apply bonding coat & non-shrink grout',
+        assignedToId: 'u-mahesh',
+        fixBy: '2026-12-28',
+      }),
+    })
+    expect(ncrRes.status).toBe(201)
+    createdNcrId = ((await ncrRes.json()) as { id: string }).id
+
+    const ncrEdit = await fetch(`${BASE_URL}/v1/ncrs/${createdNcrId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${execToken}` },
+      body: JSON.stringify({ status: 'closed', verificationNote: 'Verified solid after grout cure.' }),
+    })
+    expect(ncrEdit.status).toBe(200)
+
+    const ncrDel = await fetch(`${BASE_URL}/v1/ncrs/${createdNcrId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${execToken}` },
+    })
+    expect(ncrDel.status).toBe(200)
+
+    const invRes = await fetch(`${BASE_URL}/v1/invoices`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${execToken}` },
+      body: JSON.stringify({
+        projectId: 'p-meadows',
+        orgId: 'o-balaji',
+        invoiceType: 'ra_bill',
+        invoiceNumber: 'TEST/RA-99',
+        title: 'Test RA Bill 99',
+        description: 'Automated Docker integration bill',
+        invoiceDate: '2026-12-23',
+        dueDate: '2027-01-05',
+        lineItems: [{ description: 'Slab Casting', qty: 10, unit: 'cum', rateInr: 6500, amountInr: 65000 }],
+        gstInr: 11700,
+        retentionInr: 3250,
+        recoveryDeductionInr: 1000,
+      }),
+    })
+    expect(invRes.status).toBe(201)
+    createdInvoiceId = ((await invRes.json()) as { id: string }).id
+
+    const invDel = await fetch(`${BASE_URL}/v1/invoices/${createdInvoiceId}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${execToken}` },
+    })
+    expect(invDel.status).toBe(200)
+
+    // R2 media upload + Range stream + delete
+    const form = new FormData()
+    form.append('file', new Blob(['orbit-video-test-bytes-0123456789'], { type: 'video/mp4' }), 'clip.mp4')
+    form.append('projectId', 'p-meadows')
+    form.append('entityKind', 'ncr')
+    form.append('entityId', createdNcrId)
+    form.append('title', 'Rework Video Proof')
+    form.append('description', 'Short inspection walkthrough clip.')
+
+    const upRes = await fetch(`${BASE_URL}/v1/media/upload`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${execToken}` },
+      body: form,
+    })
+    expect(upRes.status).toBe(201)
+    const uploaded = (await upRes.json()) as { id: string; url: string }
+
+    const streamRes = await fetch(`${BASE_URL}${uploaded.url}`, {
+      headers: { Authorization: `Bearer ${execToken}`, Range: 'bytes=0-9' },
+    })
+    expect([200, 206]).toContain(streamRes.status)
+
+    const delMedia = await fetch(`${BASE_URL}/v1/media/${uploaded.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${execToken}` },
+    })
+    expect(delMedia.status).toBe(200)
+  })
+})

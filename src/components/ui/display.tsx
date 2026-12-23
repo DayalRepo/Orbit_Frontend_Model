@@ -34,7 +34,21 @@ for (const [sheet, ids] of Object.entries(TEAM_SHEETS)) {
   ids.forEach((id, index) => { PORTRAITS[id] = { sheet, index, count: ids.length } })
 }
 
-export function Avatar({ user, size = 28 }: { user?: Pick<User, 'id' | 'initials' | 'name'>; size?: number }) {
+export type AvatarSize = 'xs' | 'sm' | 'md' | 'base' | 'lg' | 'xl' | '2xl' | 'hero' | number
+
+export const AVATAR_PX: Record<Exclude<AvatarSize, number>, number> = {
+  xs: 20,
+  sm: 24,
+  md: 28,
+  base: 32,
+  lg: 38,
+  xl: 44,
+  '2xl': 52,
+  hero: 72,
+}
+
+export function Avatar({ user, size = 'md' }: { user?: Pick<User, 'id' | 'initials' | 'name'>; size?: AvatarSize }) {
+  const px = typeof size === 'number' ? size : AVATAR_PX[size]
   const hue = personHue(user?.name)
   const portrait = user && PORTRAITS[user.id]
   return (
@@ -42,11 +56,11 @@ export function Avatar({ user, size = 28 }: { user?: Pick<User, 'id' | 'initials
       title={user?.name}
       role="img"
       aria-label={user?.name ?? 'Unknown person'}
-      className="inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full font-semibold tracking-[-0.02em]"
+      className="inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full font-medium tracking-[-0.015em] ring-1 ring-inset ring-black/5 dark:ring-white/10"
       style={{
-        width: size,
-        height: size,
-        fontSize: Math.max(10, size * 0.36),
+        width: px,
+        height: px,
+        fontSize: Math.max(10, Math.round(px * 0.36)),
         background: portrait
           ? `url(/people/${portrait.sheet}.jpg) ${portrait.count === 1 ? 50 : (portrait.index / (portrait.count - 1)) * 100}% 50% / ${portrait.count === 1 ? 'cover' : `${portrait.count * 100}% auto`} no-repeat`
           : user ? `var(--av-${hue}-bg)` : 'var(--color-subtle)',
@@ -58,24 +72,30 @@ export function Avatar({ user, size = 28 }: { user?: Pick<User, 'id' | 'initials
   )
 }
 
-const TONE_PILL: Record<Tone, string> = {
+export type StatusTone = Tone | 'tint' | 'ai'
+
+const TONE_PILL: Record<StatusTone, string> = {
   neutral: 'bg-subtle text-ink-2 shadow-[inset_0_0_0_1px_var(--color-line)]',
   bad: 'bg-bad-soft text-bad',
   warn: 'bg-warn-soft text-warn',
   ok: 'bg-ok-soft text-ok',
   accent: 'bg-accent-soft text-accent',
+  tint: 'bg-tint-soft text-tint',
+  ai: 'bg-ai-soft text-ai',
 }
 
-const TONE_DOT: Record<Tone, string> = {
+const TONE_DOT: Record<StatusTone, string> = {
   neutral: 'bg-ink-3',
   bad: 'bg-bad',
   warn: 'bg-warn',
   ok: 'bg-ok',
   accent: 'bg-accent',
+  tint: 'bg-tint',
+  ai: 'bg-ai',
 }
 
 /** Tinted tag with a dot: the colour and the word say the same thing */
-export function Status({ tone = 'neutral', children, className }: { tone?: Tone; children: ReactNode; className?: string }) {
+export function Status({ tone = 'neutral', children, className }: { tone?: StatusTone; children: ReactNode; className?: string }) {
   return (
     <span className={cn('inline-flex h-5 items-center gap-1.5 whitespace-nowrap rounded-[6px] pl-1.5 pr-2 text-meta font-medium', TONE_PILL[tone], className)}>
       <span className={cn('size-1.5 shrink-0 rounded-full', TONE_DOT[tone])} aria-hidden />

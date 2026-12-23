@@ -32,6 +32,9 @@ import { UnitsSection } from '@/features/build/UnitsSection'
 import { StoresSection } from '@/features/stores/StoresSection'
 import { MaterialUseSection } from '@/features/stores/MaterialUseSection'
 import { HeadcountSection } from '@/features/labour/HeadcountSection'
+import { PassesSection } from '@/features/passes/PassesSection'
+import { InvoicesSection } from '@/features/invoices/InvoicesSection'
+import { NCRSection } from '@/features/ncrs/NCRSection'
 import { openStoreForm } from '@/features/stores/ui'
 import { PROJECT_STATUS } from './status'
 
@@ -88,13 +91,13 @@ export function ProjectWorkspace() {
         // Posted here: the page is the job, not the project, so it is titled by what it holds
         <div className="flex items-center gap-3">
           <div className="min-w-0 flex-1">
-            <h1 className="truncate text-title font-semibold">{current?.label}</h1>
-            <p className="mt-0.5 truncate text-meta text-ink-2">{tower ? `${tower.name} · ` : ''}{project.name}, {project.location}</p>
+            <h1 className="text-title font-semibold leading-tight">{current?.label}</h1>
+            <p className="mt-0.5 text-meta leading-snug text-ink-2">{tower ? `${tower.name} · ` : ''}{project.name}, {project.location}</p>
           </div>
         </div>
       ) : (
       <>
-      <div className="flex items-start gap-3">
+      <div className="flex items-start gap-2.5 sm:gap-3">
         {!worksOnOneProject(scope.user) && (
           <IconButton label="Back to projects" onClick={() => nav('/projects')} className="-ml-2 shrink-0 md:hidden">
             <ArrowLeft size={18} />
@@ -102,11 +105,11 @@ export function ProjectWorkspace() {
         )}
         <ArchMark project={project} size={44} className="max-md:hidden" />
         <div className="min-w-0 flex-1">
-          <h1 className="truncate text-title font-semibold">
+          <h1 className="text-title font-semibold leading-tight">
             {project.name}
             {sidebarOpen && current && active !== 'overview' && <span className="font-normal text-ink-3 max-md:hidden"> · {current.label}</span>}
           </h1>
-          <p className="mt-0.5 flex flex-wrap items-center gap-x-2 text-meta text-ink-2">
+          <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-meta text-ink-2">
             <span>{project.location}</span>
             <span>·</span>
             <span>{project.type}</span>
@@ -158,9 +161,12 @@ export function ProjectWorkspace() {
         {active === 'stores' && <StoresSection projectId={project.id} scope={scope} />}
         {active === 'progress' && ix && <ProgressSection project={project} ix={ix} scope={scope} />}
         {active === 'quality' && ix && <QualitySection ix={ix} db={scope.db} me={scope.user.id} isQC={scope.user.role === 'qc'} />}
+        {active === 'ncrs' && <NCRSection projectId={project.id} scope={scope} />}
         {active === 'plan' && ix && <WeekPlanSection ix={ix} db={scope.db} project={project} user={scope.user} />}
         {active === 'work' && <WorkSection project={project} data={data} items={items} scope={scope} ix={ix} />}
+        {active === 'passes' && <PassesSection projectId={project.id} scope={scope} />}
         {active === 'materials' && <MaterialsSection project={project} data={data} scope={scope} />}
+        {active === 'invoices' && <InvoicesSection projectId={project.id} scope={scope} />}
         {active === 'labour' && <HeadcountSection project={project} scope={scope} />}
         {active === 'usage' && <MaterialUseSection projectId={project.id} scope={scope} />}
         {active === 'documents' && <FilesBrowser key={project.id} project={project} data={data} scope={scope} />}
@@ -204,15 +210,15 @@ function KeyNumbers({ project }: { project: Project }) {
     <Panel className="flex flex-col divide-y divide-line">
       <div className="p-4"><DoneVsTime project={project} /></div>
       <div className="grid grid-cols-2 divide-x divide-line">
-        <div className="p-4">
+        <div className="p-3 sm:p-4">
           <p className="text-meta font-medium text-ink-2">Likely finish</p>
-          <p className="mt-0.5 text-[20px] font-semibold leading-7 tracking-[-0.01em]">{fmtDate(project.plan.likelyFinish)}</p>
+          <p className="mt-0.5 text-[17px] font-semibold leading-6 tracking-[-0.01em] sm:text-[20px] sm:leading-7">{fmtDate(project.plan.likelyFinish)}</p>
           <p className={cn('text-meta font-semibold', project.status === 'delayed' ? 'text-accent' : late ? 'text-warn' : 'text-ok')}>{finishText(project)}</p>
           <p className="text-meta text-ink-2">Promised {fmtDate(project.plan.plannedFinish)}</p>
         </div>
-        <div className="p-4">
+        <div className="p-3 sm:p-4">
           <p className="text-meta font-medium text-ink-2">Homes sold</p>
-          <p className="mt-0.5 text-[20px] font-semibold leading-7 tracking-[-0.01em] tnum">{num(project.homes.sold)} <span className="text-body font-medium text-ink-2">of {num(project.homes.total)}</span></p>
+          <p className="mt-0.5 text-[17px] font-semibold leading-6 tracking-[-0.01em] tnum sm:text-[20px] sm:leading-7">{num(project.homes.sold)} <span className="text-label font-medium text-ink-2 sm:text-body">of {num(project.homes.total)}</span></p>
           <p className="text-meta text-ink-2">{soldPct}% sold</p>
         </div>
       </div>
@@ -331,8 +337,8 @@ function Team({ project, scope }: { project: Project; scope: Scope }) {
           <div key={u.id} className="flex items-center gap-3 border-b border-line px-4 py-2.5 last:border-b-0">
             <Avatar user={u} size={30} />
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-label font-semibold">{u.name}</span>
-              <span className="block truncate text-meta text-ink-2">{u.unitsLabel ? `${u.title} · ${u.unitsLabel}` : u.title}</span>
+              <span className="block text-label font-semibold leading-snug">{u.name}</span>
+              <span className="block text-meta leading-snug text-ink-2">{u.unitsLabel ? `${u.title} · ${u.unitsLabel}` : u.title}</span>
             </span>
             {u.id !== user.id && <Button size="sm" onClick={() => message(u.id)}>Chat</Button>}
           </div>

@@ -35,6 +35,9 @@ export type RecordKind =
   | 'work_package'
   | 'inspection'
   | 'store_request'
+  | 'ncr'
+  | 'material_pass'
+  | 'invoice'
 
 export interface RecordRef {
   kind: RecordKind
@@ -64,6 +67,10 @@ export interface User {
   projectIds: ID[]
   towerIds?: ID[]
   phone?: string
+  phoneE164?: string
+  email?: string
+  isActive?: boolean
+  isDemoAccount?: boolean
   responsibility?: string
   /** Site engineers: the units they answer for, e.g. "120 flats · Floor 1–29" */
   unitsLabel?: string
@@ -186,7 +193,8 @@ export interface Task {
 }
 
 export type IssueStatus = 'open' | 'in_progress' | 'blocked' | 'resolved'
-export type IssueCategory = 'Safety' | 'Quality' | 'Contractor' | 'Design' | 'Material' | 'Money'
+export type IssueCategory = 'Safety' | 'Quality' | 'Contractor' | 'Design' | 'Material' | 'Money' | 'Delay'
+export type DelayCause = 'Material' | 'Labour' | 'Design' | 'Approval' | 'Equipment' | 'Weather' | 'Contractor'
 
 export interface Escalation {
   toId: ID
@@ -203,6 +211,7 @@ export interface Issue {
   description: string
   projectId: ID
   towerId?: ID
+  unitId?: ID
   workPackageId?: ID
   location: string
   priority: Priority
@@ -210,6 +219,10 @@ export interface Issue {
   creatorId: ID
   due: ISODate
   status: IssueStatus
+  isDelayIssue?: boolean
+  delayCause?: DelayCause
+  delayDays?: number
+  linkedPassId?: ID
   escalated?: Escalation
   financialImpact?: number
   related: RecordRef[]
@@ -568,6 +581,7 @@ export interface Message {
   links: RecordRef[]
   /** System lines, e.g. "created a task from this message" */
   system?: boolean
+  editedAt?: ISOTime
 }
 
 export interface AskSource {
@@ -657,7 +671,155 @@ export interface DB {
   realxImports: { projectId: ID; at: ISOTime; byId: ID; file: string; rows: number }[]
   /** Insights handled or dismissed, by insight id */
   handledInsights: string[]
+  /** First-class Non-Conformance Reports (standalone & inspection-linked) */
+  ncrs?: NCR[]
+  /** First-class Material / Need / Gate Passes with edit & delete/void */
+  materialPasses?: MaterialPass[]
+  /** First-class Invoices & Contractor RA Bills (finance-gated) */
+  invoices?: Invoice[]
+  /** Unified R2/local attachments (images, videos, documents) with descriptions */
+  mediaAttachments?: MediaAttachment[]
   counters: Record<string, number>
+}
+
+export type MediaType = 'image' | 'video' | 'document'
+
+export interface MediaAttachment {
+  id: ID
+  projectId?: ID
+  entityKind: RecordKind | 'project' | 'unit' | 'message'
+  entityId: ID
+  mediaType: MediaType
+  category: string
+  title: string
+  description: string
+  fileName: string
+  url: string
+  thumbUrl?: string
+  mimeType: string
+  sizeBytes: number
+  durationSec?: number
+  marks?: PhotoMark[]
+  isFinancial?: boolean
+  uploadedById: ID
+  createdAt: ISOTime
+}
+
+export type NCRStatus = 'open' | 'in_rework' | 'awaiting_qc' | 'closed' | 'void'
+export type NCRSeverity = 'minor' | 'major' | 'critical'
+
+export interface NCR {
+  id: ID
+  ncrCode: string
+  projectId: ID
+  unitId?: ID
+  stageId?: ID
+  inspectionId?: ID
+  title: string
+  description: string
+  severity: NCRSeverity
+  location: string
+  rootCause: string
+  capaAction: string
+  status: NCRStatus
+  reworkRound: number
+  raisedById: ID
+  assignedToId: ID
+  verifiedById?: ID
+  fixBy: ISODate
+  reworkNote?: string
+  verificationNote?: string
+  voidReason?: string
+  createdAt: ISOTime
+  closedAt?: ISOTime
+}
+
+export type MaterialPassType = 'need_pass' | 'material_issue' | 'gate_out' | 'gate_in' | 'transfer' | 'return'
+export type MaterialPassStatus = 'draft' | 'pending_approval' | 'approved' | 'issued' | 'gate_verified' | 'completed' | 'void'
+
+export interface MaterialPassItem {
+  itemId?: ID
+  name: string
+  spec?: string
+  qty: number
+  unit: string
+  issuedQty?: number
+}
+
+export interface MaterialPass {
+  id: ID
+  passCode: string
+  projectId: ID
+  unitId?: ID
+  zoneId?: ID
+  passType: MaterialPassType
+  title: string
+  description: string
+  urgency: Urgency
+  status: MaterialPassStatus
+  linkedDelayIssueId?: ID
+  linkedStoreRequestId?: ID
+  items: MaterialPassItem[]
+  requestedById: ID
+  approvedById?: ID
+  issuedById?: ID
+  neededBy: ISODate
+  takenByName: string
+  takenByPhone?: string
+  vehicleNumber?: string
+  securityGateNote?: string
+  voidReason?: string
+  createdAt: ISOTime
+  issuedAt?: ISOTime
+  gateVerifiedAt?: ISOTime
+}
+
+export type InvoiceType = 'ra_bill' | 'vendor_invoice' | 'advance' | 'retention_release'
+export type InvoiceStatus =
+  | 'draft'
+  | 'submitted'
+  | 'pm_verified'
+  | 'commercial_checked'
+  | 'approved'
+  | 'rework_requested'
+  | 'rejected'
+  | 'paid'
+  | 'void'
+
+export interface InvoiceLineItem {
+  description: string
+  qty: number
+  unit: string
+  rateInr: number
+  amountInr: number
+}
+
+export interface Invoice {
+  id: ID
+  invoiceCode: string
+  projectId: ID
+  orgId: ID
+  poId?: ID
+  reconciliationId?: ID
+  invoiceType: InvoiceType
+  invoiceNumber: string
+  title: string
+  description: string
+  invoiceDate: ISODate
+  dueDate: ISODate
+  lineItems: InvoiceLineItem[]
+  subtotalInr: number
+  gstInr: number
+  retentionInr: number
+  recoveryDeductionInr: number
+  netPayableInr: number
+  status: InvoiceStatus
+  submittedById: ID
+  verifiedById?: ID
+  approvedById?: ID
+  decisionNote?: string
+  createdAt: ISOTime
+  paidAt?: ISOTime
 }
 
 /* ── Building unit by unit: sequence of work, QC and the week plan ── */

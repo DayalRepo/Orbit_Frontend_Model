@@ -75,21 +75,21 @@ function StockLineRow({ l, keeper }: { l: StockLine; keeper: boolean }) {
   // Only offer an indent when nothing is already on its way and the BOQ has room
   const canIndent = keeper && urgent && !l.next && s.balance > 0
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1.5 border-b border-line px-4 py-3 last:border-b-0 md:grid-cols-[minmax(0,1.1fr)_minmax(140px,1fr)_auto]">
+    <div className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 gap-y-2 border-b border-line px-3.5 py-3 last:border-b-0 sm:items-center sm:px-4 md:grid-cols-[minmax(0,1.1fr)_minmax(140px,1fr)_auto]">
       <div className="min-w-0">
-        <p className="truncate text-label font-medium">{it.name}</p>
-        <p className={cn('truncate text-meta', urgent ? 'font-medium text-accent' : level === 'watch' ? 'text-warn' : 'text-ink-2')}>{lastsText(l)}</p>
+        <p className="line-clamp-2 text-label font-medium leading-snug">{it.name}</p>
+        <p className={cn('mt-0.5 line-clamp-2 text-meta leading-snug', urgent ? 'font-medium text-accent' : level === 'watch' ? 'text-warn' : 'text-ink-2')}>{lastsText(l)}</p>
       </div>
       <div className="col-span-2 row-start-2 min-w-0 md:col-span-1 md:row-start-auto">
         <span className="block h-[6px] overflow-hidden rounded-full bg-subtle" role="img" aria-label={`${it.name}: ${lastsText(l)}`}>
           <span className={cn('block h-full rounded-full', BAR[level])} style={{ width: `${Math.max(pct, s.stock > 0 ? 3 : 0)}%` }} />
         </span>
-        <p className="mt-1 truncate text-meta text-ink-2 tnum">
+        <p className="mt-1 line-clamp-2 text-meta leading-snug text-ink-2 tnum">
           {l.week > 0 ? `${fmtQty(l.week, it.unit)} issued this week` : 'Not issued this week'}
           {l.next ? ` · ${fmtQty(l.coming, it.unit)} coming ${when(l.next.deliveryBy)}` : ''}
         </p>
       </div>
-      <div className="flex items-center gap-3 justify-self-end">
+      <div className="flex items-center gap-2.5 justify-self-end">
         <span className="text-right">
           <span className={cn('block text-label font-semibold tnum', urgent && 'text-accent')}>{fmtQty(Math.max(0, s.stock), it.unit)}</span>
           <span className="block text-meta text-ink-3">in store</span>
@@ -102,10 +102,10 @@ function StockLineRow({ l, keeper }: { l: StockLine; keeper: boolean }) {
 
 function Glance({ to, value, label, note, alert }: { to: string; value: number; label: string; note: string; alert?: boolean }) {
   return (
-    <Link to={to} className="group flex min-w-0 flex-col px-4 py-3 transition-colors hover:bg-hover">
-      <span className={cn('text-[22px] font-semibold leading-7 tracking-[-0.02em] tnum', alert && value > 0 ? 'text-accent' : 'text-ink')}>{value}</span>
-      <span className="text-label font-medium text-ink">{label}</span>
-      <span className="truncate text-meta text-ink-2">{note}</span>
+    <Link to={to} className="group flex min-w-0 flex-col px-2.5 py-3 transition-colors hover:bg-hover sm:px-4">
+      <span className={cn('text-[20px] font-semibold leading-6 tracking-[-0.02em] tnum sm:text-[22px] sm:leading-7', alert && value > 0 ? 'text-accent' : 'text-ink')}>{value}</span>
+      <span className="mt-0.5 text-[12px] font-medium leading-tight text-ink sm:text-label">{label}</span>
+      <span className="mt-0.5 line-clamp-2 text-[11px] leading-snug text-ink-2 sm:text-meta">{note}</span>
     </Link>
   )
 }

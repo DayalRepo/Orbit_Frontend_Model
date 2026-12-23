@@ -4,7 +4,7 @@
 
 ## Platform
 
-web
+Android, iOS (Capacitor 9), and Web — backed by Cloudflare Workers, D1, R2, and KV.
 
 ## Users
 

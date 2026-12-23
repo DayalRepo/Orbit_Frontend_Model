@@ -22,6 +22,9 @@ const KIND_SHORT: Record<WorkItem['kind'], string> = {
   work_package: 'Work type',
   inspection: 'QC check',
   store_request: 'Store request',
+  ncr: 'NCR',
+  material_pass: 'Material pass',
+  invoice: 'Invoice',
 }
 
 export function WorkRow({
@@ -72,27 +75,27 @@ export function WorkRow({
   const canFinish = checkable && item.kind === 'task' && !item.isBlocked
 
   return (
-    <div className="group relative flex items-center gap-3 border-b border-line px-4 last:border-b-0 hover:bg-hover">
+    <div className="group relative flex items-start gap-2.5 border-b border-line px-3.5 last:border-b-0 hover:bg-hover sm:items-center sm:gap-3 sm:px-4">
       {canFinish ? (
         <button
           onClick={finish}
           aria-label={item.isDone ? 'Done' : item.formAction ? `Start: ${item.title}` : `Mark done: ${item.title}`}
           disabled={item.isDone}
-          className="relative z-10 -ml-1 flex size-8 shrink-0 items-center justify-center rounded-full text-ink-3 transition-colors hover:text-ink max-md:size-10"
+          className="relative z-10 -ml-1 mt-2 flex size-9 shrink-0 items-center justify-center rounded-full text-ink-3 transition-colors hover:text-ink sm:mt-0 sm:size-8"
         >
           {item.isDone ? <CheckCircle2 size={20} className="text-ok" /> : <Circle size={20} strokeWidth={1.5} />}
         </button>
       ) : null}
-      <button onClick={() => open(item.ref)} className="flex min-w-0 flex-1 items-center gap-3 py-3 text-left max-md:py-3.5">
+      <button onClick={() => open(item.ref)} className="flex min-w-0 flex-1 items-start gap-2.5 py-3 text-left sm:items-center sm:gap-3">
         <span className="min-w-0 flex-1">
-          <span className="flex items-start gap-1.5 md:items-center">
-            <span className="empty:hidden max-md:mt-[3px]"><PriorityMark priority={item.priority} /></span>
-            <span className={cn('text-body font-medium max-md:line-clamp-2 md:truncate', item.isDone && !checkable ? 'text-ink-2' : 'text-ink')}>{title}</span>
+          <span className="flex items-start gap-1.5 sm:items-center">
+            <span className="empty:hidden max-sm:mt-[3px]"><PriorityMark priority={item.priority} /></span>
+            <span className={cn('line-clamp-2 text-body font-medium leading-snug', item.isDone && !checkable ? 'text-ink-2' : 'text-ink')}>{title}</span>
           </span>
-          <span className="mt-0.5 block truncate font-code text-meta text-ink-2">{line.join(' · ')}</span>
+          <span className="mt-1 line-clamp-2 break-words font-code text-meta leading-snug text-ink-2">{line.join(' · ')}</span>
         </span>
-        <span className="flex shrink-0 flex-col items-end gap-0.5">
-          <span className="flex items-center gap-2">
+        <span className="flex shrink-0 flex-col items-end gap-1">
+          <span className="flex items-center gap-1.5">
             {item.amount ? <span className="text-label font-medium tnum text-ink">{inr(item.amount)}</span> : null}
             <DueText date={item.due} done={item.isDone} />
           </span>

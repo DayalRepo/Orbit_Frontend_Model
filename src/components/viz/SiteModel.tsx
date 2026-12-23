@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import * as THREE from 'three'
-import { ArrowUpRight, LocateFixed, Minus, Pause, Play, Plus, TriangleAlert } from 'lucide-react'
+import { ArrowUpRight, LocateFixed, Minus, Moon, Pause, Play, Plus, Search, Sun, Sunrise, TriangleAlert } from 'lucide-react'
 import { cn } from '@/utils/format'
 import { isDark, useTheme } from '@/store/theme'
 import { CELL, currentOf, isTowerSite, wordsOf, type BuildIndex } from '@/features/build/model'
 import type { Project, ProjectStatus, Tower } from '@/types'
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary'
 import { isNativePlatform } from '@/platform/runtime'
+import { attachCommunityAmenities, type LightingPreset } from '@/features/site-3d/models/communityEnhancer'
 import { buildUnitScene, hexCss, LEGEND_ATTENTION, LEGEND_STAGE, unitSummary, type ColourMode, type UnitBounds } from './unitScene'
 
 export type { ColourMode } from './unitScene'
@@ -493,6 +494,8 @@ const reducedMotion = () => typeof window !== 'undefined' && window.matchMedia('
 export interface ModelApi {
   reset(): void
   zoomBy(factor: number): void
+  flyTo(unitId: string): void
+  setPreset(preset: 'aerial' | 'street' | 'top'): void
 }
 
 interface SiteModelProps {
@@ -507,6 +510,7 @@ interface SiteModelProps {
   /** Units to emphasise; the rest are dimmed */
   highlight?: string[]
   mode?: ColourMode
+  lighting?: LightingPreset
   paused?: boolean
   selected?: string | null
   hovered?: string | null
@@ -521,7 +525,7 @@ function startCam(villaPlan: boolean, form: Project['form']): Cam {
 }
 
 export function SiteModel({
-  project, towers, height = 260, className, onFloor, ix, highlight, mode = 'stage', paused = false, selected, hovered, onHover, onPick, apiRef,
+  project, towers, height = 260, className, onFloor, ix, highlight, mode = 'stage', lighting = 'day', paused = false, selected, hovered, onHover, onPick, apiRef,
 }: SiteModelProps) {
   const mount = useRef<HTMLDivElement>(null)
   const cb = useRef({ onFloor, onHover, onPick })
@@ -561,6 +565,12 @@ export function SiteModel({
       ;({ halfW, halfD } = buildSite(kit, group, meshes, project, list))
       hits = meshes
     }
+    let disposeAmenities: (() => void) | null = null
+    if (project.form === 'villa') {
+      disposeAmenities = attachCommunityAmenities(group, { w: halfW * 2, d: halfD * 2 }, isDark(), lighting)
+      halfW += 2.2
+      halfD += 1.4
+    }
     const turning = !villaPlan
     const reach = Math.hypot(halfW, halfD)
     const stage = createStage(el, group, {
@@ -571,6 +581,11 @@ export function SiteModel({
       limitX: halfW,
       limitZ: halfD,
     }, cam)
+    if (lighting === 'golden') {
+      stage.scene.background = new THREE.Color(isDark() ? 0x241e19 : 0xf9f1e6)
+    } else if (lighting === 'evening') {
+      stage.scene.background = new THREE.Color(0x161b28)
+    }
 
     // Selection and hover outlines, moved rather than rebuilt
     const edges = new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1))
@@ -714,6 +729,29 @@ export function SiteModel({
           stage.zoomAt(r.left + r.width / 2, r.top + r.height / 2, f)
           dirty = true
         },
+        flyTo(unitId: string) {
+          const b = bounds.get(unitId)
+          if (!b) return
+          cam.panX = b.x
+          cam.panZ = b.z
+          cam.zoom = 0.28
+          cam.tilt = villaPlan ? 0.62 : 0.45
+          dirty = true
+        },
+        setPreset(preset: 'aerial' | 'street' | 'top') {
+          if (preset === 'top') {
+            cam.tilt = 1.28
+            cam.zoom = 0.92
+          } else if (preset === 'street') {
+            cam.tilt = 0.34
+            cam.zoom = 0.48
+          } else {
+            const s = startCam(villaPlan, project.form)
+            cam.tilt = s.tilt
+            cam.zoom = s.zoom
+          }
+          dirty = true
+        },
       }
     }
 
@@ -750,10 +788,11 @@ export function SiteModel({
       el.removeEventListener('contextmenu', menu)
       if (apiRef) apiRef.current = null
       live.current = null
+      disposeAmenities?.()
       stage.dispose()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project.id, project.status, project.form, list.map((t) => `${t.id}:${t.currentLevel}`).join(), ix, mode, highlightKey])
+  }, [project.id, project.status, project.form, list.map((t) => `${t.id}:${t.currentLevel}`).join(), ix, mode, lighting, highlightKey])
 
   // Move the outlines when the selection or hover changes
   useEffect(() => {
@@ -831,6 +870,9 @@ export function SiteModelCard({ project, towers, height, title, sub, children, c
   const [selected, setSelected] = useState<string | null>(null)
   const [hovered, setHovered] = useState<string | null>(null)
   const [mode, setMode] = useState<ColourMode>('stage')
+  const [lighting, setLighting] = useState<LightingPreset>('day')
+  const [statusFilter, setStatusFilter] = useState<'all' | 'ncr' | 'rework' | 'waiting' | 'qc' | 'done'>('all')
+  const [jumpQuery, setJumpQuery] = useState('')
   const units = !!ix && ix.units.length > 0
   const villaPlan = units && !isTowerSite(ix!)
   const [paused, setPaused] = useState(() => villaPlan || reducedMotion())
@@ -840,6 +882,32 @@ export function SiteModelCard({ project, towers, height, title, sub, children, c
   const themeKey = `${pref}-${isDark() ? 'd' : 'l'}`
   const shown = towers ?? project.towers
   const words = units ? wordsOf(ix!) : undefined
+
+  const effectiveHighlight = (() => {
+    if (!units || statusFilter === 'all') return highlight
+    const matched = ix!.units
+      .filter((u) => {
+        const st = currentOf(ix!, u)?.state
+        if (statusFilter === 'done') return !st
+        return st === statusFilter
+      })
+      .map((u) => u.id)
+    if (!highlight?.length) return matched
+    const hSet = new Set(highlight)
+    return matched.filter((id) => hSet.has(id))
+  })()
+
+  function handleJumpToUnit() {
+    if (!units || !jumpQuery.trim()) return
+    const q = jumpQuery.trim().toLowerCase()
+    const found = ix!.units.find(
+      (u) => u.code.toLowerCase() === q || u.name.toLowerCase().includes(q),
+    )
+    if (found) {
+      setSelected(found.id)
+      api.current?.flyTo(found.id)
+    }
+  }
 
   useEffect(() => {
     if (!selected) return
@@ -892,96 +960,166 @@ export function SiteModelCard({ project, towers, height, title, sub, children, c
   const legend = units ? (mode === 'stage' ? LEGEND_STAGE : LEGEND_ATTENTION) : []
 
   return (
-    <div className={cn('relative overflow-hidden rounded-panel bg-surface shadow-card', className)}>
-      {/* A soft fade keeps the header and read-out legible when the model is zoomed under them */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex items-start justify-between gap-3 bg-linear-to-b from-surface via-surface/70 to-transparent p-4 pb-6">
-        <div className="min-w-0">
-          <p className="truncate text-[15px] font-semibold tracking-[-0.01em] text-ink">{title ?? project.name}</p>
-          <p className="truncate text-meta text-ink-2">{sub ?? `${project.stage} · ${project.progress}%`}</p>
-        </div>
-        <div className="flex shrink-0 flex-col items-end gap-2">
-          <span className={cn(
-            'rounded-full px-2 py-0.5 text-micro font-semibold',
-            project.status === 'delayed' ? 'bg-bad-soft text-bad' : project.status === 'at_risk' ? 'bg-warn-soft text-warn' : 'bg-ok-soft text-ok',
-          )}>
-            {project.status === 'delayed' ? 'Late' : project.status === 'at_risk' ? 'May be late' : 'On time'}
-          </span>
-          <div className="pointer-events-auto flex items-center gap-1">
-            {units && (
-              <div role="radiogroup" aria-label="Colours" className="flex rounded-control bg-subtle p-0.5 max-md:hidden">
-                {(['stage', 'attention'] as ColourMode[]).map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    role="radio"
-                    aria-checked={mode === m}
-                    onClick={() => setMode(m)}
-                    className={cn('h-6 rounded-[6px] px-2 text-micro font-medium transition-colors', mode === m ? 'bg-raised text-ink shadow-[0_0_0_1px_var(--color-line-strong)]' : 'text-ink-2 hover:text-ink')}
-                  >
-                    {m === 'stage' ? 'Stage' : 'Needs attention'}
-                  </button>
-                ))}
-              </div>
-            )}
-            <div className="flex items-center rounded-control bg-surface/90 shadow-card backdrop-blur">
+    <div className={cn('overflow-hidden rounded-panel bg-surface shadow-card', className)}>
+      {/* Isolated relative container for the 3D canvas + top/bottom overlays so they NEVER overlap the toolbar below */}
+      <div className="relative overflow-hidden">
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-10 flex flex-wrap items-start justify-between gap-2 bg-linear-to-b from-surface via-surface/80 to-transparent p-3 pb-5 sm:p-4 sm:pb-6">
+          <div className="min-w-0 flex-1">
+            <p className="text-[15px] font-semibold leading-snug tracking-[-0.01em] text-ink">{title ?? project.name}</p>
+            <p className="text-meta leading-snug text-ink-2">{sub ?? `${project.stage} · ${project.progress}%`}</p>
+          </div>
+          <div className="flex shrink-0 flex-col items-end gap-1.5">
+            <span className={cn(
+              'rounded-full px-2 py-0.5 text-micro font-semibold',
+              project.status === 'delayed' ? 'bg-bad-soft text-bad' : project.status === 'at_risk' ? 'bg-warn-soft text-warn' : 'bg-ok-soft text-ok',
+            )}>
+              {project.status === 'delayed' ? 'Late' : project.status === 'at_risk' ? 'May be late' : 'On time'}
+            </span>
+            <div className="pointer-events-auto flex items-center gap-1">
               {units && (
-                <span className="md:hidden">
-                  <ControlButton label={mode === 'stage' ? 'Show only what needs attention' : 'Colour by stage'} pressed={mode === 'attention'} onClick={() => setMode(mode === 'stage' ? 'attention' : 'stage')}>
-                    <TriangleAlert size={15} className={mode === 'attention' ? 'text-accent' : undefined} />
-                  </ControlButton>
-                </span>
+                <div role="radiogroup" aria-label="Colours" className="flex rounded-control bg-subtle p-0.5 max-md:hidden">
+                  {(['stage', 'attention'] as ColourMode[]).map((m) => (
+                    <button
+                      key={m}
+                      type="button"
+                      role="radio"
+                      aria-checked={mode === m}
+                      onClick={() => setMode(m)}
+                      className={cn('h-6 rounded-[6px] px-2 text-micro font-medium transition-colors', mode === m ? 'bg-raised text-ink shadow-[0_0_0_1px_var(--color-line-strong)]' : 'text-ink-2 hover:text-ink')}
+                    >
+                      {m === 'stage' ? 'Stage' : 'Needs attention'}
+                    </button>
+                  ))}
+                </div>
               )}
-              <ControlButton label="Zoom out" onClick={() => api.current?.zoomBy(1.35)}><Minus size={15} /></ControlButton>
-              <ControlButton label="Zoom in" onClick={() => api.current?.zoomBy(1 / 1.35)}><Plus size={15} /></ControlButton>
-              <ControlButton label="Reset view" onClick={() => api.current?.reset()}><LocateFixed size={15} /></ControlButton>
-              {!reducedMotion() && (
-                <ControlButton label={paused ? 'Turn the model' : 'Stop turning'} onClick={() => setPaused(!paused)}>
-                  {paused ? <Play size={14} /> : <Pause size={14} />}
+              <div className="flex items-center rounded-control bg-surface/95 shadow-card backdrop-blur">
+                {units && (
+                  <span className="md:hidden">
+                    <ControlButton label={mode === 'stage' ? 'Show only what needs attention' : 'Colour by stage'} pressed={mode === 'attention'} onClick={() => setMode(mode === 'stage' ? 'attention' : 'stage')}>
+                      <TriangleAlert size={14} className={mode === 'attention' ? 'text-accent' : undefined} />
+                    </ControlButton>
+                  </span>
+                )}
+                <ControlButton
+                  label={`Lighting: ${lighting}`}
+                  onClick={() => setLighting((l) => (l === 'day' ? 'golden' : l === 'golden' ? 'evening' : 'day'))}
+                >
+                  {lighting === 'day' ? <Sun size={14} /> : lighting === 'golden' ? <Sunrise size={14} /> : <Moon size={14} />}
                 </ControlButton>
-              )}
+                <ControlButton label="Zoom out" onClick={() => api.current?.zoomBy(1.35)}><Minus size={14} /></ControlButton>
+                <ControlButton label="Zoom in" onClick={() => api.current?.zoomBy(1 / 1.35)}><Plus size={14} /></ControlButton>
+                <ControlButton label="Reset view" onClick={() => { setStatusFilter('all'); api.current?.reset() }}><LocateFixed size={14} /></ControlButton>
+                {!reducedMotion() && (
+                  <ControlButton label={paused ? 'Turn the model' : 'Stop turning'} onClick={() => setPaused(!paused)}>
+                    {paused ? <Play size={13} /> : <Pause size={13} />}
+                  </ControlButton>
+                )}
+              </div>
             </div>
           </div>
         </div>
+
+        <ErrorBoundary
+          fallback={() => (
+            <div className="flex h-[220px] items-center justify-center bg-canvas px-4 text-center text-meta text-ink-2">
+              3D view unavailable on this device. Open Villas or Towers below to see every unit.
+            </div>
+          )}
+        >
+          <SiteModel
+            key={themeKey}
+            project={project}
+            towers={towers}
+            height={height}
+            onFloor={setHit}
+            ix={units ? ix : undefined}
+            highlight={effectiveHighlight}
+            mode={mode}
+            lighting={lighting}
+            paused={paused}
+            selected={selected}
+            hovered={hovered}
+            onHover={setHovered}
+            onPick={setSelected}
+            apiRef={api}
+          />
+        </ErrorBoundary>
+
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex flex-col gap-1 bg-linear-to-t from-surface via-surface/85 to-transparent px-3 pb-2.5 pt-5 sm:px-4">
+          {legend.length > 0 && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-micro text-ink-2" aria-hidden>
+              {legend.map((l) => (
+                <span key={l.label} className="flex items-center gap-1.5">
+                  <span className="size-2 rounded-[3px]" style={{ background: hexCss(l.hex) }} />
+                  {l.label}
+                </span>
+              ))}
+            </div>
+          )}
+          <div className="min-w-0 text-meta leading-snug" aria-live="polite">{readout}</div>
+        </div>
       </div>
 
-      <ErrorBoundary
-        fallback={() => (
-          <div className="flex h-[220px] items-center justify-center bg-canvas px-4 text-center text-meta text-ink-2">
-            3D view unavailable on this device. Open Villas or Towers below to see every unit.
-          </div>
-        )}
-      >
-        <SiteModel
-          key={themeKey}
-          project={project}
-          towers={towers}
-          height={height}
-          onFloor={setHit}
-          ix={units ? ix : undefined}
-          highlight={highlight}
-          mode={mode}
-          paused={paused}
-          selected={selected}
-          hovered={hovered}
-          onHover={setHovered}
-          onPick={setSelected}
-          apiRef={api}
-        />
-      </ErrorBoundary>
-
-      <div className="pointer-events-none absolute inset-x-0 bottom-0 z-10 flex flex-col gap-1.5 bg-linear-to-t from-surface via-surface/70 to-transparent px-4 pb-3 pt-6">
-        {legend.length > 0 && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-micro text-ink-2" aria-hidden>
-            {legend.map((l) => (
-              <span key={l.label} className="flex items-center gap-1.5">
-                <span className="size-2 rounded-[3px]" style={{ background: hexCss(l.hex) }} />
-                {l.label}
-              </span>
+      {units && (
+        <div className="flex flex-col gap-2 border-t border-line bg-canvas/85 px-3 py-2.5 sm:flex-row sm:items-center sm:justify-between">
+          <div className="no-scrollbar flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:flex-wrap sm:pb-0">
+            {(
+              [
+                ['all', 'All'],
+                ['ncr', 'NCR'],
+                ['rework', 'Rework'],
+                ['waiting', 'Waiting'],
+                ['qc', 'With QC'],
+                ['done', 'Done'],
+              ] as const
+            ).map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                onClick={() => setStatusFilter(val)}
+                className={cn(
+                  'shrink-0 rounded-full px-2.5 py-1 text-micro font-medium transition-colors',
+                  statusFilter === val
+                    ? 'bg-ink text-on-inverse'
+                    : 'border border-line-strong bg-surface text-ink-2 hover:text-ink',
+                )}
+              >
+                {label}
+              </button>
             ))}
           </div>
-        )}
-        <div className="min-w-0 text-meta" aria-live="polite">{readout}</div>
-      </div>
+          <div className="flex items-center justify-between gap-2 sm:justify-end">
+            <div className="flex shrink-0 rounded-control bg-subtle p-0.5 text-micro">
+              {(['aerial', 'street', 'top'] as const).map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => api.current?.setPreset(p)}
+                  className="rounded-[5px] px-2.5 py-1 capitalize text-ink-2 hover:bg-surface hover:text-ink"
+                >
+                  {p}
+                </button>
+              ))}
+            </div>
+            <form
+              onSubmit={(e) => {
+                e.preventDefault()
+                handleJumpToUnit()
+              }}
+              className="relative min-w-0 flex-1 sm:w-36 sm:flex-none"
+            >
+              <Search size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-ink-3" />
+              <input
+                type="text"
+                value={jumpQuery}
+                onChange={(e) => setJumpQuery(e.target.value)}
+                placeholder={`Jump to ${words?.one ?? 'unit'} #`}
+                className="h-8 w-full rounded-control border border-line-strong bg-surface pl-7 pr-2 font-code text-micro text-ink placeholder:text-ink-3 focus:border-tint focus:outline-none"
+              />
+            </form>
+          </div>
+        </div>
+      )}
       {children}
     </div>
   )

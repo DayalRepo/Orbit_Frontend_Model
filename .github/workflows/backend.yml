@@ -1,0 +1,107 @@
+name: Backend CI & Cloudflare Deploy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'backend/**'
+      - 'docker-compose.yml'
+      - '.github/workflows/backend.yml'
+  pull_request:
+    branches: [main]
+    paths:
+      - 'backend/**'
+      - 'docker-compose.yml'
+  workflow_dispatch:
+
+jobs:
+  verify-and-docker:
+    name: Test, Docker Build & Live Container Integration
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm install --no-audit --no-fund
+
+      - name: Typecheck & Unit/Runtime Tests
+        working-directory: backend
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Build & start Docker container
+        run: |
+          docker compose up -d --build
+          for i in $(seq 1 25); do
+            if curl -fsS http://127.0.0.1:8787/v1/health; then
+              echo "Container healthy"
+              break
+            fi
+            sleep 2
+          done
+
+      - name: Run live HTTP integration suite against Docker
+        working-directory: backend
+        env:
+          DOCKER_API_URL: http://127.0.0.1:8787
+        run: npx vitest run tests/docker.integration.test.ts
+
+      - name: Stop Docker container
+        if: always()
+        run: docker compose down -v
+
+  deploy-cloudflare:
+    name: Deploy to Cloudflare Workers & D1
+    needs: verify-and-docker
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Check Cloudflare credentials
+        id: cf
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          if [ -n "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install backend dependencies
+        if: steps.cf.outputs.configured == 'true'
+        working-directory: backend
+        run: npm install --no-audit --no-fund
+
+      - name: Apply D1 remote migrations
+        if: steps.cf.outputs.configured == 'true' && secrets.CLOUDFLARE_D1_DATABASE_ID != ''
+        working-directory: backend
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          D1_DATABASE_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
+        run: npx cf d1 migrations apply "$D1_DATABASE_ID" --dir ./migrations
+
+      - name: Deploy Worker via cf CLI
+        if: steps.cf.outputs.configured == 'true'
+        working-directory: backend
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          D1_DATABASE_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
+        run: npx cf deploy

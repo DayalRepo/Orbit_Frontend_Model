@@ -11,11 +11,39 @@ import { seedHeadcounts } from './headcount'
 import { seedReportSnapshots } from '@/utils/weekly-report'
 import { seedActivity, seedComments, seedConversations, seedMessages, seedNotifications } from './conversations'
 import { seedVillaConversations, seedVillaMessages } from './villa-chats'
+import { attachDemoPhones, seedInvoices, seedMaterialPasses, seedMediaAttachments, seedNCRs } from './operations'
+import { D, T } from './clock'
 
 export function createSeed(): DB {
   const db = baseSeed()
+  attachDemoPhones(db)
   db.reconciliations = seedReconciliations(db)
   db.reportSnapshots = seedReportSnapshots(db)
+  db.ncrs = seedNCRs(db)
+  db.materialPasses = seedMaterialPasses()
+  db.invoices = seedInvoices()
+  db.mediaAttachments = seedMediaAttachments()
+  db.issues.unshift({
+    id: 'i-dly-meadows-1',
+    code: 'DLY-2041',
+    title: 'Road 7 Villas 120–124 slab casting delayed for 12mm Fe500D steel',
+    category: 'Delay',
+    description: 'Bending crew idle since yesterday morning. Immediate 4.5 MT steel dispatch required from site store via urgent Need Pass to resume First Floor slab shuttering.',
+    projectId: 'p-meadows',
+    unitId: 'un-120',
+    location: 'Road 7, Villas 120–124',
+    priority: 'critical',
+    ownerId: 'u-naresh',
+    creatorId: 'u-mahesh',
+    due: D(1),
+    status: 'blocked',
+    isDelayIssue: true,
+    delayCause: 'Material',
+    delayDays: 2,
+    linkedPassId: 'pass-seed-need-1',
+    related: [{ kind: 'material_pass', id: 'pass-seed-need-1' }],
+    createdAt: T(-1, '09:45'),
+  })
   return db
 }
 

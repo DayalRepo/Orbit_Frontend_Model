@@ -11,7 +11,11 @@ import '@/store/theme'
 initPlatformRuntime((url) => {
   try {
     const parsed = new URL(url)
-    const target = `${parsed.pathname}${parsed.search}`
+    const isCustomScheme = parsed.protocol === 'orbit:'
+    const pathPart = isCustomScheme
+      ? `/${[parsed.host, parsed.pathname.replace(/^\/+/, '')].filter(Boolean).join('/')}`
+      : parsed.pathname
+    const target = `${pathPart}${parsed.search}`
     if (target && target !== '/') {
       window.history.pushState({}, '', target)
       window.dispatchEvent(new PopStateEvent('popstate'))

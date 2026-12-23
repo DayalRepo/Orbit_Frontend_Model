@@ -22,10 +22,12 @@ export async function shareWhatsAppText(text: string): Promise<void> {
   if (isNativePlatform()) {
     try {
       await Share.share({ text, dialogTitle: 'Share from Orbit' })
-      return
-    } catch {
-      /* user cancelled or share unavailable */
+    } catch (err) {
+      const msg = err instanceof Error ? err.message.toLowerCase() : ''
+      if (msg.includes('cancel')) return
+      window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener')
     }
+    return
   }
   window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank', 'noopener')
 }

@@ -7,19 +7,18 @@ import { createSeed } from '@/data/seed'
 import { PERSONA_USER } from '@/data/users'
 import type {
   Approval, ApprovalStatus, ApprovalType, AskTurn, Attachment, Conversation, DailyProgressReport, DB, Delivery,
-  DeliveryStatus, DocumentCategory, Escalation, ID, Issue, IssueStatus, MaterialRequest, Message, MessageSource,
-  NotificationKind, OrbitDocument, PersonaId, POLine, Priority, PurchaseOrder, RecordKind, RecordRef, RFI,
-  SiteUpdate, Task, TaskStatus, User,
+  DeliveryStatus, DocumentCategory, Escalation, ID, Invoice, Issue, IssueStatus, MaterialPass, MaterialRequest,
+  MediaAttachment, Message, MessageSource, NCR, NotificationKind, OrbitDocument, Organisation, OrgType, PersonaId,
+  POLine, Priority, PurchaseOrder, RecordKind, RecordRef, RFI, RoleKey, SiteUpdate, Task, TaskStatus, User,
 } from '@/types'
 import { EXEC_APPROVAL_LIMIT } from '@/utils/permissions'
 import { daysBetween, fmtDate, inr, num } from '@/utils/format'
 import { MR_STAGE_LABEL } from '@/utils/work-items'
 import { statusFromPlan } from '@/utils/project'
 import { syncStorePO } from './stores'
-import { EMBED, memoryStorage } from '@/app/embed'
 import { createOrbitStorage, storageStatus } from '@/platform/storage'
 
-const STORAGE_KEY = 'orbit-demo-v1'
+const STORAGE_KEY = 'orbit-prod-state-v1'
 
 export { storageStatus }
 
@@ -217,31 +216,65 @@ const DEFAULT_SELECTION: Record<PersonaId, string> = {
 interface OrbitState {
   db: DB
   persona: PersonaId
+  activeUserId: ID | null
   projectByPersona: Record<PersonaId, string>
   seedDate: string
 
   switchPersona: (p: PersonaId) => void
+  setActiveUserId: (id: ID | null) => void
   setProject: (id: string) => void
-  resetDemo: () => void
+  resetStore: () => void
+
+  createUser: (input: { name: string; phoneE164: string; title: string; role: RoleKey; department: string; orgId?: ID; unitsLabel?: string; projectIds: ID[]; isDemoAccount: boolean }) => User
+  updateUser: (id: ID, patch: Partial<User>) => void
+  deleteUser: (id: ID) => void
+  createOrg: (input: { type: OrgType; name: string; discipline: string; contactName: string; phone: string }) => Organisation
+  updateOrg: (id: ID, patch: Partial<Organisation>) => void
+  deleteOrg: (id: ID) => void
 
   createTask: (input: TaskInput) => Task
-  updateTask: (id: ID, patch: Partial<Pick<Task, 'status' | 'assigneeId' | 'due' | 'priority'>>) => void
+  updateTask: (id: ID, patch: Partial<Pick<Task, 'status' | 'assigneeId' | 'due' | 'priority' | 'title' | 'description'>>) => void
+  deleteTask: (id: ID) => void
   completeTask: (id: ID) => void
 
   addComment: (ref: RecordRef, projectId: ID, body: string) => void
   addDocument: (input: { name: string; size: number; category: DocumentCategory; projectId: ID; towerId?: ID; ref?: RecordRef; summary?: string; thumb?: string; financial?: boolean }) => OrbitDocument
 
-  createIssue: (input: IssueInput) => Issue
+  createIssue: (input: IssueInput & { isDelayIssue?: boolean; delayCause?: Issue['delayCause']; delayDays?: number; unitId?: ID }) => Issue
+  editIssue: (id: ID, patch: Partial<Pick<Issue, 'title' | 'description' | 'category' | 'location' | 'priority' | 'ownerId' | 'due' | 'isDelayIssue' | 'delayCause' | 'delayDays' | 'linkedPassId'>>) => void
+  deleteIssue: (id: ID) => void
   setIssueStatus: (id: ID, status: IssueStatus) => void
   reassignIssue: (id: ID, ownerId: ID) => void
   setIssueDue: (id: ID, due: string) => void
   escalateIssue: (id: ID, note: string) => void
 
   createRFI: (input: RFIInput) => RFI
+  editRFI: (id: ID, patch: Partial<Pick<RFI, 'subject' | 'question' | 'drawingRef' | 'responseBy' | 'priority'>>) => void
+  deleteRFI: (id: ID) => void
   respondRFI: (id: ID, body: string) => void
   closeRFI: (id: ID) => void
   escalateRFI: (id: ID, note: string, toId?: ID) => void
   remindRFI: (id: ID) => void
+
+  createNCR: (input: Omit<NCR, 'id' | 'ncrCode' | 'status' | 'reworkRound' | 'raisedById' | 'createdAt'>) => NCR
+  updateNCR: (id: ID, patch: Partial<NCR>) => void
+  deleteNCR: (id: ID) => void
+
+  createMaterialPass: (input: Omit<MaterialPass, 'id' | 'passCode' | 'status' | 'requestedById' | 'createdAt'>) => MaterialPass
+  updateMaterialPass: (id: ID, patch: Partial<MaterialPass>) => void
+  deleteMaterialPass: (id: ID, voidReason?: string) => void
+
+  createInvoice: (input: Omit<Invoice, 'id' | 'invoiceCode' | 'subtotalInr' | 'netPayableInr' | 'submittedById' | 'createdAt'>) => Invoice
+  updateInvoice: (id: ID, patch: Partial<Invoice>) => void
+  deleteInvoice: (id: ID) => void
+
+  addMediaAttachment: (input: Omit<MediaAttachment, 'id' | 'uploadedById' | 'createdAt'>) => MediaAttachment
+  updateMediaAttachment: (id: ID, patch: Partial<Pick<MediaAttachment, 'title' | 'description' | 'category' | 'marks'>>) => void
+  deleteMediaAttachment: (id: ID) => void
+
+  editMessage: (id: ID, body: string) => void
+  deleteMessage: (id: ID) => void
+  deleteDPR: (id: ID) => void
 
   createMR: (input: MRInput) => MaterialRequest
   assignVendor: (mrId: ID, vendorId: ID, expected: string) => void
@@ -281,22 +314,87 @@ interface OrbitState {
 export const useOrbit = create<OrbitState>()(
   persist(
     immer((set, get) => {
-      const me = () => PERSONA_USER[get().persona]
+      const me = () => get().activeUserId || PERSONA_USER[get().persona]
 
       return {
         db: createSeed(),
-        persona: EMBED ?? 'executive',
+        persona: 'executive',
+        activeUserId: null,
         projectByPersona: { ...DEFAULT_SELECTION },
         seedDate: todayIST(),
 
-        switchPersona: (p) => set((s) => { s.persona = p }),
+        switchPersona: (p) => set((s) => { s.persona = p; s.activeUserId = PERSONA_USER[p] }),
+        setActiveUserId: (id) => set((s) => { s.activeUserId = id }),
         setProject: (id) => set((s) => { s.projectByPersona[s.persona] = id }),
-        resetDemo: () =>
+        resetStore: () =>
           set((s) => {
             s.db = createSeed()
             s.projectByPersona = { ...DEFAULT_SELECTION }
             s.seedDate = todayIST()
           }),
+
+        createUser: (input) => {
+          const actor = me()
+          let created!: User
+          set((s) => {
+            const parts = input.name.trim().split(/\s+/).filter(Boolean)
+            const initials = parts.length >= 2 ? `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase() : input.name.slice(0, 2).toUpperCase()
+            const user: User = {
+              id: nextId(s.db, 'u'),
+              name: input.name.trim(),
+              initials,
+              title: input.title.trim(),
+              role: input.role,
+              department: input.department.trim(),
+              orgId: input.orgId,
+              projectIds: input.projectIds,
+              phone: input.phoneE164,
+              phoneE164: input.phoneE164,
+              unitsLabel: input.unitsLabel,
+              isActive: true,
+              isDemoAccount: input.isDemoAccount,
+            }
+            s.db.users.unshift(user)
+            log(s.db, undefined, input.projectIds[0], actor, `onboarded ${user.name} (${user.phoneE164})`)
+            created = user
+          })
+          return created
+        },
+
+        updateUser: (id, patch) => set((s) => {
+          const u = s.db.users.find((x) => x.id === id)
+          if (!u) return
+          Object.assign(u, patch)
+          if (patch.phoneE164) u.phone = patch.phoneE164
+          if (patch.name) {
+            const parts = patch.name.trim().split(/\s+/).filter(Boolean)
+            u.initials = parts.length >= 2 ? `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase() : patch.name.slice(0, 2).toUpperCase()
+          }
+        }),
+
+        deleteUser: (id) => set((s) => {
+          const u = s.db.users.find((x) => x.id === id)
+          if (u) u.isActive = false
+        }),
+
+        createOrg: (input) => {
+          let created!: Organisation
+          set((s) => {
+            const org: Organisation = { id: nextId(s.db, 'o'), ...input }
+            s.db.orgs.unshift(org)
+            created = org
+          })
+          return created
+        },
+
+        updateOrg: (id, patch) => set((s) => {
+          const o = s.db.orgs.find((x) => x.id === id)
+          if (o) Object.assign(o, patch)
+        }),
+
+        deleteOrg: (id) => set((s) => {
+          s.db.orgs = s.db.orgs.filter((x) => x.id !== id)
+        }),
 
         createTask: (input) => {
           const actor = me()
@@ -361,6 +459,24 @@ export const useOrbit = create<OrbitState>()(
               t.priority = patch.priority
               log(db, ref, t.projectId, actor, `changed how urgent to ${({critical:'Very urgent',high:'Urgent',medium:'Normal',low:'Low'} as Record<string,string>)[patch.priority as string] ?? patch.priority}`)
             }
+            if (patch.title !== undefined && patch.title.trim() && patch.title !== t.title) {
+              t.title = patch.title.trim()
+              log(db, ref, t.projectId, actor, 'updated the task title')
+            }
+            if (patch.description !== undefined && patch.description !== t.description) {
+              t.description = patch.description.trim()
+              log(db, ref, t.projectId, actor, 'updated the task description')
+            }
+          })
+        },
+
+        deleteTask: (id) => {
+          const actor = me()
+          set((s) => {
+            const t = s.db.tasks.find((x) => x.id === id)
+            if (!t) return
+            s.db.tasks = s.db.tasks.filter((x) => x.id !== id)
+            log(s.db, undefined, t.projectId, actor, `deleted task ${t.code}`)
           })
         },
 
@@ -1065,15 +1181,266 @@ export const useOrbit = create<OrbitState>()(
           set((s) => { out = fn(s.db, actor) })
           return out
         },
+
+        editIssue: (id, patch) => {
+          const actor = me()
+          set((s) => {
+            const i = s.db.issues.find((x) => x.id === id)
+            if (!i) return
+            Object.assign(i, patch)
+            log(s.db, { kind: 'issue', id }, i.projectId, actor, `updated details on ${i.code}`)
+          })
+        },
+
+        deleteIssue: (id) => {
+          const actor = me()
+          set((s) => {
+            const i = s.db.issues.find((x) => x.id === id)
+            if (!i) return
+            s.db.issues = s.db.issues.filter((x) => x.id !== id)
+            log(s.db, undefined, i.projectId, actor, `deleted issue ${i.code}`)
+          })
+        },
+
+        editRFI: (id, patch) => {
+          const actor = me()
+          set((s) => {
+            const r = s.db.rfis.find((x) => x.id === id)
+            if (!r) return
+            Object.assign(r, patch)
+            log(s.db, { kind: 'rfi', id }, r.projectId, actor, `edited ${r.code}`)
+          })
+        },
+
+        deleteRFI: (id) => {
+          const actor = me()
+          set((s) => {
+            const r = s.db.rfis.find((x) => x.id === id)
+            if (!r) return
+            s.db.rfis = s.db.rfis.filter((x) => x.id !== id)
+            log(s.db, undefined, r.projectId, actor, `deleted question ${r.code}`)
+          })
+        },
+
+        createNCR: (input) => {
+          const actor = me()
+          let created!: NCR
+          set((s) => {
+            const db = s.db
+            if (!db.ncrs) db.ncrs = []
+            const ncr: NCR = {
+              id: nextId(db, 'ncr'),
+              ncrCode: nextCode(db, 'NCR'),
+              status: 'open',
+              reworkRound: 1,
+              raisedById: actor,
+              createdAt: nowISO(),
+              ...input,
+            }
+            db.ncrs.unshift(ncr)
+            log(db, { kind: 'ncr', id: ncr.id }, ncr.projectId, actor, `raised ${ncr.ncrCode}: ${ncr.title}`)
+            notify(db, actor, ncr.assignedToId, 'assignment', `NCR ${ncr.ncrCode} assigned`, ncr.title, { kind: 'ncr', id: ncr.id }, ncr.projectId)
+            created = ncr
+          })
+          return created
+        },
+
+        updateNCR: (id, patch) => {
+          const actor = me()
+          set((s) => {
+            const db = s.db
+            const ncr = db.ncrs?.find((x) => x.id === id)
+            if (!ncr) return
+            if (patch.status === 'in_rework' && ncr.status === 'awaiting_qc') {
+              ncr.reworkRound += 1
+            }
+            Object.assign(ncr, patch)
+            if (patch.status === 'closed') {
+              ncr.verifiedById = actor
+              ncr.closedAt = nowISO()
+            }
+            log(db, { kind: 'ncr', id }, ncr.projectId, actor, `updated ${ncr.ncrCode} (${ncr.status})`)
+          })
+        },
+
+        deleteNCR: (id) => {
+          const actor = me()
+          set((s) => {
+            const ncr = s.db.ncrs?.find((x) => x.id === id)
+            if (!ncr) return
+            s.db.ncrs = (s.db.ncrs ?? []).filter((x) => x.id !== id)
+            log(s.db, undefined, ncr.projectId, actor, `deleted ${ncr.ncrCode}`)
+          })
+        },
+
+        createMaterialPass: (input) => {
+          const actor = me()
+          let created!: MaterialPass
+          set((s) => {
+            const db = s.db
+            if (!db.materialPasses) db.materialPasses = []
+            const series = input.passType === 'need_pass' ? 'NEED' : input.passType.startsWith('gate') ? 'GATE' : 'PASS'
+            const pass: MaterialPass = {
+              id: nextId(db, 'pass'),
+              passCode: nextCode(db, series),
+              status: 'pending_approval',
+              requestedById: actor,
+              createdAt: nowISO(),
+              ...input,
+            }
+            db.materialPasses.unshift(pass)
+            if (pass.linkedDelayIssueId) {
+              const issue = db.issues.find((x) => x.id === pass.linkedDelayIssueId)
+              if (issue) issue.linkedPassId = pass.id
+            }
+            log(db, { kind: 'material_pass', id: pass.id }, pass.projectId, actor, `created ${pass.passCode}: ${pass.title}`)
+            notify(db, actor, pmOf(db, pass.projectId), 'material', `Material pass ${pass.passCode}`, pass.title, { kind: 'material_pass', id: pass.id }, pass.projectId)
+            created = pass
+          })
+          return created
+        },
+
+        updateMaterialPass: (id, patch) => {
+          const actor = me()
+          set((s) => {
+            const db = s.db
+            const pass = db.materialPasses?.find((x) => x.id === id)
+            if (!pass) return
+            Object.assign(pass, patch)
+            if (patch.status === 'approved' && !pass.approvedById) pass.approvedById = actor
+            if (patch.status === 'issued') {
+              pass.issuedById = actor
+              pass.issuedAt = nowISO()
+              // Auto-clear linked Delay Issue and unit waiting hold when issued
+              if (pass.linkedDelayIssueId) {
+                const issue = db.issues.find((x) => x.id === pass.linkedDelayIssueId)
+                if (issue && issue.status !== 'resolved') {
+                  issue.status = 'resolved'
+                  issue.resolvedAt = nowISO()
+                  log(db, { kind: 'issue', id: issue.id }, issue.projectId, actor, `resolved delay via ${pass.passCode}`)
+                }
+              }
+              if (pass.unitId) {
+                for (const us of db.unitStages) {
+                  if (us.unitId === pass.unitId && us.status === 'waiting') {
+                    us.status = 'in_progress'
+                    us.waitingFor = undefined
+                  }
+                }
+              }
+            }
+            if (patch.status === 'gate_verified') pass.gateVerifiedAt = nowISO()
+            log(db, { kind: 'material_pass', id }, pass.projectId, actor, `updated ${pass.passCode} (${pass.status})`)
+          })
+        },
+
+        deleteMaterialPass: (id, voidReason) => {
+          const actor = me()
+          set((s) => {
+            const pass = s.db.materialPasses?.find((x) => x.id === id)
+            if (!pass) return
+            s.db.materialPasses = (s.db.materialPasses ?? []).filter((x) => x.id !== id)
+            log(s.db, undefined, pass.projectId, actor, `deleted ${pass.passCode}${voidReason ? `: ${voidReason}` : ''}`)
+          })
+        },
+
+        createInvoice: (input) => {
+          const actor = me()
+          let created!: Invoice
+          set((s) => {
+            const db = s.db
+            if (!db.invoices) db.invoices = []
+            const subtotalInr = Math.round(input.lineItems.reduce((sum, l) => sum + l.amountInr, 0))
+            const netPayableInr = Math.max(0, subtotalInr + input.gstInr - input.retentionInr - input.recoveryDeductionInr)
+            const inv: Invoice = {
+              id: nextId(db, 'inv'),
+              invoiceCode: nextCode(db, 'INV'),
+              subtotalInr,
+              netPayableInr,
+              submittedById: actor,
+              createdAt: nowISO(),
+              ...input,
+            }
+            db.invoices.unshift(inv)
+            log(db, { kind: 'invoice', id: inv.id }, inv.projectId, actor, `created ${inv.invoiceCode} (${inv.invoiceNumber})`)
+            created = inv
+          })
+          return created
+        },
+
+        updateInvoice: (id, patch) => {
+          const actor = me()
+          set((s) => {
+            const db = s.db
+            const inv = db.invoices?.find((x) => x.id === id)
+            if (!inv) return
+            Object.assign(inv, patch)
+            inv.subtotalInr = Math.round(inv.lineItems.reduce((sum, l) => sum + l.amountInr, 0))
+            inv.netPayableInr = Math.max(0, inv.subtotalInr + inv.gstInr - inv.retentionInr - inv.recoveryDeductionInr)
+            if (patch.status === 'pm_verified' || patch.status === 'commercial_checked') inv.verifiedById = actor
+            if (patch.status === 'approved') inv.approvedById = actor
+            if (patch.status === 'paid') inv.paidAt = nowISO()
+            log(db, { kind: 'invoice', id }, inv.projectId, actor, `updated ${inv.invoiceCode} (${inv.status})`)
+          })
+        },
+
+        deleteInvoice: (id) => {
+          const actor = me()
+          set((s) => {
+            const inv = s.db.invoices?.find((x) => x.id === id)
+            if (!inv) return
+            s.db.invoices = (s.db.invoices ?? []).filter((x) => x.id !== id)
+            log(s.db, undefined, inv.projectId, actor, `deleted invoice ${inv.invoiceCode}`)
+          })
+        },
+
+        addMediaAttachment: (input) => {
+          const actor = me()
+          let created!: MediaAttachment
+          set((s) => {
+            if (!s.db.mediaAttachments) s.db.mediaAttachments = []
+            const att: MediaAttachment = {
+              id: nextId(s.db, 'med'),
+              uploadedById: actor,
+              createdAt: nowISO(),
+              ...input,
+            }
+            s.db.mediaAttachments.unshift(att)
+            created = att
+          })
+          return created
+        },
+
+        updateMediaAttachment: (id, patch) => set((s) => {
+          const att = s.db.mediaAttachments?.find((x) => x.id === id)
+          if (att) Object.assign(att, patch)
+        }),
+
+        deleteMediaAttachment: (id) => set((s) => {
+          s.db.mediaAttachments = (s.db.mediaAttachments ?? []).filter((x) => x.id !== id)
+        }),
+
+        editMessage: (id, body) => set((s) => {
+          const msg = s.db.messages.find((x) => x.id === id)
+          if (msg) msg.body = body.trim()
+        }),
+
+        deleteMessage: (id) => set((s) => {
+          s.db.messages = s.db.messages.filter((x) => x.id !== id)
+        }),
+
+        deleteDPR: (id) => set((s) => {
+          s.db.dprs = s.db.dprs.filter((x) => x.id !== id)
+        }),
       }
     }),
     {
       name: STORAGE_KEY,
       // Bumped whenever the seed changes shape, so stale demo state is discarded
-      version: 14,
-      migrate: (persisted, version) => (version < 14 ? (undefined as unknown as OrbitState) : (persisted as OrbitState)),
-      storage: EMBED ? createJSONStorage(() => memoryStorage()) : safeStorage,
-      partialize: (s) => ({ db: s.db, persona: s.persona, projectByPersona: s.projectByPersona, seedDate: s.seedDate }) as OrbitState,
+      version: 15,
+      migrate: (persisted, version) => (version < 15 ? (undefined as unknown as OrbitState) : (persisted as OrbitState)),
+      storage: safeStorage,
+      partialize: (s) => ({ db: s.db, persona: s.persona, activeUserId: s.activeUserId, projectByPersona: s.projectByPersona, seedDate: s.seedDate }) as OrbitState,
       merge: (persisted, current) => {
         const p = persisted as Partial<OrbitState> | undefined
         if (!p?.db) return current
@@ -1121,8 +1488,9 @@ function openDeliveries(db: DB, po: PurchaseOrder, actor: ID) {
 
 export function useCurrentUser(): User {
   const persona = useOrbit((s) => s.persona)
+  const activeUserId = useOrbit((s) => s.activeUserId)
   const users = useOrbit((s) => s.db.users)
-  return users.find((u) => u.id === PERSONA_USER[persona])!
+  return (activeUserId ? users.find((u) => u.id === activeUserId) : undefined) ?? users.find((u) => u.id === PERSONA_USER[persona]) ?? users[0]!
 }
 
 export type { ApprovalType, RecordKind }

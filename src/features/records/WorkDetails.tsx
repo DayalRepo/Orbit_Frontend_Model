@@ -1,6 +1,8 @@
 import { useState } from 'react'
-import { Check, CheckCircle2, Circle, Undo2 } from 'lucide-react'
+import { Check, CheckCircle2, Circle, ClipboardList, Pencil, Trash2, Undo2 } from 'lucide-react'
 import { Button, Input, InlineSelect, Textarea } from '@/components/ui/controls'
+import { AttachmentGallery } from '@/components/media/AttachmentGallery'
+import { useRecord } from '@/components/records/useRecord'
 import { DueText, PriorityMark, PropertyRow, Status } from '@/components/ui/display'
 import { Sheet } from '@/components/ui/overlays'
 import { useOrbit } from '@/store/useOrbitStore'
@@ -28,6 +30,12 @@ const FORM_CTA: Partial<Record<FormKind, string>> = {
 export function TaskDetail({ id }: { id: string }) {
   const { allowed, user } = useScope()
   const updateTask = useOrbit((s) => s.updateTask)
+  const deleteTask = useOrbit((s) => s.deleteTask)
+  const { close } = useRecord()
+  const [editing, setEditing] = useState(false)
+  const [editTitle, setEditTitle] = useState('')
+  const [editDesc, setEditDesc] = useState('')
+  const [confirmDel, setConfirmDel] = useState(false)
   const t = allowed.tasks.find((x) => x.id === id)!
   const project = allowed.projects.find((p) => p.id === t.projectId)
   const editable = canEditTask(user, t, project)
@@ -68,6 +76,23 @@ export function TaskDetail({ id }: { id: string }) {
             Reopen
           </Button>
         )}
+        {editable && (
+          <>
+            <Button
+              icon={<Pencil size={14} />}
+              onClick={() => {
+                setEditTitle(t.title)
+                setEditDesc(t.description)
+                setEditing(true)
+              }}
+            >
+              Edit
+            </Button>
+            <Button variant="danger" icon={<Trash2 size={14} />} onClick={() => setConfirmDel(true)}>
+              Delete
+            </Button>
+          </>
+        )}
       </Header>
 
       {t.status === 'blocked' && t.blockedReason && (
@@ -107,7 +132,69 @@ export function TaskDetail({ id }: { id: string }) {
         {t.workPackageId && <WorkPackageProperty id={t.workPackageId} />}
       </Properties>
 
+      <div className="mx-5 mb-4">
+        <AttachmentGallery projectId={t.projectId} entityKind="task" entityId={t.id} canEdit={editable} />
+      </div>
+
       <RecordFooter refTo={ref} projectId={t.projectId} towerId={t.towerId} related={[...(t.blockedBy ?? []), ...t.related]} source={t.source} />
+
+      {editing && (
+        <Sheet
+          title={`Edit ${t.code}`}
+          onClose={() => setEditing(false)}
+          footer={
+            <>
+              <Button onClick={() => setEditing(false)}>Cancel</Button>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  updateTask(id, { title: editTitle, description: editDesc })
+                  toast('Task updated')
+                  setEditing(false)
+                }}
+              >
+                Save changes
+              </Button>
+            </>
+          }
+        >
+          <div className="space-y-3">
+            <label className="block">
+              <span className="text-label font-medium text-ink">Title</span>
+              <Input value={editTitle} onChange={(e) => setEditTitle(e.target.value)} className="mt-1 w-full" />
+            </label>
+            <label className="block">
+              <span className="text-label font-medium text-ink">Description</span>
+              <Textarea rows={4} value={editDesc} onChange={(e) => setEditDesc(e.target.value)} className="mt-1 w-full" />
+            </label>
+          </div>
+        </Sheet>
+      )}
+
+      {confirmDel && (
+        <Sheet
+          title={`Delete ${t.code}?`}
+          onClose={() => setConfirmDel(false)}
+          footer={
+            <>
+              <Button onClick={() => setConfirmDel(false)}>Cancel</Button>
+              <Button
+                variant="danger"
+                onClick={() => {
+                  deleteTask(id)
+                  toast(`Deleted ${t.code}`)
+                  setConfirmDel(false)
+                  close()
+                }}
+              >
+                Delete task
+              </Button>
+            </>
+          }
+        >
+          <p className="text-body text-ink-2">This removes task <strong>{t.title}</strong> permanently from the active queue.</p>
+        </Sheet>
+      )}
     </>
   )
 }
@@ -120,7 +207,16 @@ export function IssueDetail({ id }: { id: string }) {
   const reassign = useOrbit((s) => s.reassignIssue)
   const setDue = useOrbit((s) => s.setIssueDue)
   const escalate = useOrbit((s) => s.escalateIssue)
+  const editIssue = useOrbit((s) => s.editIssue)
+  const deleteIssue = useOrbit((s) => s.deleteIssue)
+  const createMaterialPass = useOrbit((s) => s.createMaterialPass)
+  const { close } = useRecord()
   const [esc, setEsc] = useState(false)
+  const [editing, setEditing] = useState(false)
+  const [editTitle, setEditTitle] = useState('')
+  const [editDesc, setEditDesc] = useState('')
+  const [editLocation, setEditLocation] = useState('')
+  const [confirmDel, setConfirmDel] = useState(false)
   const i = allowed.issues.find((x) => x.id === id) as Issue
   const project = allowed.projects.find((p) => p.id === i.projectId)
   const editable = canEditIssue(user, i, project)
@@ -148,6 +244,46 @@ export function IssueDetail({ id }: { id: string }) {
           <Button onClick={() => setEsc(true)}>Send to senior</Button>
         )}
         {i.status === 'resolved' && editable && <Button icon={<Undo2 size={14} />} onClick={() => setStatus(id, 'open')}>Reopen</Button>}
+        {i.status !== 'resolved' && (i.isDelayIssue || i.category === 'Delay' || i.category === 'Material') && !i.linkedPassId && (
+          <Button
+            icon={<ClipboardList size={14} />}
+            onClick={() => {
+              const pass = createMaterialPass({
+                projectId: i.projectId,
+                unitId: i.unitId,
+                passType: 'need_pass',
+                title: `Urgent Need Pass for ${i.code}`,
+                description: `Auto-linked to delay issue: ${i.title}`,
+                urgency: 'critical',
+                linkedDelayIssueId: i.id,
+                items: [{ name: i.title.slice(0, 60), qty: 1, unit: 'lot' }],
+                neededBy: i.due,
+                takenByName: user.name,
+              })
+              toast(`Created ${pass.passCode} linked to ${i.code}`)
+            }}
+          >
+            Raise Need Pass
+          </Button>
+        )}
+        {editable && (
+          <>
+            <Button
+              icon={<Pencil size={14} />}
+              onClick={() => {
+                setEditTitle(i.title)
+                setEditDesc(i.description)
+                setEditLocation(i.location)
+                setEditing(true)
+              }}
+            >
+              Edit
+            </Button>
+            <Button variant="danger" icon={<Trash2 size={14} />} onClick={() => setConfirmDel(true)}>
+              Delete
+            </Button>
+          </>
+        )}
       </Header>
       <EscalationNote esc={i.status === 'resolved' ? undefined : i.escalated} />
       <Description>{i.description}</Description>
@@ -169,7 +305,70 @@ export function IssueDetail({ id }: { id: string }) {
         {i.financialImpact && <PropertyRow label="Money lost">{inrFull(i.financialImpact)}</PropertyRow>}
         {i.workPackageId && <WorkPackageProperty id={i.workPackageId} />}
       </Properties>
+      <div className="mx-5 mb-4">
+        <AttachmentGallery projectId={i.projectId} entityKind="issue" entityId={i.id} canEdit={editable} />
+      </div>
       <RecordFooter refTo={ref} projectId={i.projectId} towerId={i.towerId} related={i.related} source={i.source} />
+      {editing && (
+        <Sheet
+          title={`Edit ${i.code}`}
+          onClose={() => setEditing(false)}
+          footer={
+            <>
+              <Button onClick={() => setEditing(false)}>Cancel</Button>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  editIssue(id, { title: editTitle.trim() || i.title, description: editDesc.trim(), location: editLocation.trim() })
+                  toast('Problem updated')
+                  setEditing(false)
+                }}
+              >
+                Save changes
+              </Button>
+            </>
+          }
+        >
+          <div className="space-y-3">
+            <label className="block">
+              <span className="text-label font-medium text-ink">Title</span>
+              <Input value={editTitle} onChange={(e) => setEditTitle(e.target.value)} className="mt-1 w-full" />
+            </label>
+            <label className="block">
+              <span className="text-label font-medium text-ink">Location</span>
+              <Input value={editLocation} onChange={(e) => setEditLocation(e.target.value)} className="mt-1 w-full" />
+            </label>
+            <label className="block">
+              <span className="text-label font-medium text-ink">Description</span>
+              <Textarea rows={4} value={editDesc} onChange={(e) => setEditDesc(e.target.value)} className="mt-1 w-full" />
+            </label>
+          </div>
+        </Sheet>
+      )}
+      {confirmDel && (
+        <Sheet
+          title={`Delete ${i.code}?`}
+          onClose={() => setConfirmDel(false)}
+          footer={
+            <>
+              <Button onClick={() => setConfirmDel(false)}>Cancel</Button>
+              <Button
+                variant="danger"
+                onClick={() => {
+                  deleteIssue(id)
+                  toast(`Deleted ${i.code}`)
+                  setConfirmDel(false)
+                  close()
+                }}
+              >
+                Delete problem
+              </Button>
+            </>
+          }
+        >
+          <p className="text-body text-ink-2">This removes problem <strong>{i.title}</strong> from active tracking.</p>
+        </Sheet>
+      )}
       {esc && (
         <NoteDialog
           title="Send problem to senior"

@@ -21,22 +21,22 @@ export function InspectionRow({ i, db, showWho = true }: { i: Inspection; db: DB
   const photo = i.photos.find((p) => p.thumb)?.thumb
 
   return (
-    <button onClick={() => openInspection(i.id)} className="flex w-full items-center gap-3 border-b border-line px-4 py-3 text-left last:border-b-0 hover:bg-hover">
-      {photo && <img src={photo} alt="" loading="lazy" className="size-14 shrink-0 rounded-control object-cover" />}
+    <button onClick={() => openInspection(i.id)} className="flex w-full items-start gap-3 border-b border-line px-3.5 py-3 text-left last:border-b-0 hover:bg-hover sm:items-center sm:px-4">
+      {photo && <img src={photo} alt="" loading="lazy" className="size-11 shrink-0 rounded-control object-cover sm:size-14" />}
       <span className="min-w-0 flex-1">
-        <span className="flex flex-col items-start gap-1 sm:flex-row sm:items-center sm:gap-2">
-          <span className="line-clamp-2 text-body font-medium sm:truncate">{unit?.name}, {stage?.name}</span>
+        <span className="flex flex-wrap items-center gap-1.5">
+          <span className="line-clamp-2 text-body font-medium leading-snug">{unit?.name}, {stage?.name}</span>
           {i.kind === 'before' && <span className="shrink-0 rounded-[5px] bg-warn-soft px-1.5 py-px text-micro font-semibold text-warn">Before start</span>}
           {i.round > 1 && <span className="shrink-0 rounded-[5px] bg-subtle px-1.5 py-px text-micro font-semibold text-ink-2">Round {i.round}</span>}
         </span>
-        <span className="block truncate text-meta text-ink-2">
+        <span className="mt-0.5 line-clamp-2 text-meta leading-snug text-ink-2">
           {i.code} · {KIND_LABEL[i.kind]}
           {showWho && ` · ${i.status === 'requested' ? by?.name : qc?.name}`}
           {i.status === 'rework' && ` · ${open.length ? `${open.length} to fix` : `${fixed.length} fixed, not sent yet`}`}
           {i.status === 'requested' && fixed.length > 0 && ` · ${fixed.length} fixed, to check`}
         </span>
       </span>
-      <span className="flex shrink-0 flex-col items-end gap-0.5">
+      <span className="flex shrink-0 flex-col items-end gap-1">
         {i.status === 'requested' && <span className={cn('text-meta tnum', slow ? 'font-semibold text-accent' : 'text-ink-2')}>{waitText(i.requestedAt)}</span>}
         {i.status === 'rework' && (ncr ? <Status tone="bad">{ncr.ncrCode}</Status> : <Status tone="bad">Rework</Status>)}
         {i.status === 'rework' && nextFix && <span className={cn('text-meta tnum', late.length ? 'font-semibold text-accent' : 'text-ink-2')}>{late.length ? 'Fix date passed' : `Fix by ${fmtDate(nextFix)}`}</span>}

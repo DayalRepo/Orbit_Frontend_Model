@@ -1,0 +1,35 @@
+{
+  "name": "orbit-backend",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "cf dev --port 8787 --host 0.0.0.0",
+    "build": "tsc --noEmit",
+    "typecheck": "tsc --noEmit",
+    "types": "cf workers types",
+    "lint": "eslint src scripts tests",
+    "test": "vitest run",
+    "db:migrate:local": "cf d1 migrations apply orbit-prod-db --local",
+    "db:migrate:remote": "cf d1 migrations apply orbit-prod-db --remote",
+    "seed:generate": "tsx --tsconfig ../tsconfig.json scripts/generate-seed-sql.ts",
+    "seed:apply:local": "tsx scripts/apply-seed.ts",
+    "seed:apply:remote": "tsx scripts/apply-seed.ts --remote",
+    "media:upload:local": "tsx scripts/upload-media.ts",
+    "media:upload:remote": "tsx scripts/upload-media.ts --remote",
+    "test:docker": "DOCKER_API_URL=http://127.0.0.1:8787 vitest run tests/docker.integration.test.ts",
+    "deploy": "cf deploy"
+  },
+  "dependencies": {
+    "hono": "^4.7.6",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20250409.0",
+    "@types/node": "^22.15.0",
+    "cf": "latest",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3",
+    "vitest": "^3.1.1"
+  }
+}

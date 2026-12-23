@@ -30,8 +30,9 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Run tests & web build
+      - name: Typecheck, test & build web bundle
         run: |
+          npx tsc -b
           npm test
           npm run build
 
@@ -42,8 +43,9 @@ jobs:
         id: signing
         env:
           APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_PROVISIONING_PROFILE_BASE64: ${{ secrets.APPLE_PROVISIONING_PROFILE_BASE64 }}
         run: |
-          if [ -n "$APPLE_CERTIFICATE_BASE64" ]; then
+          if [ -n "$APPLE_CERTIFICATE_BASE64" ] && [ -n "$APPLE_PROVISIONING_PROFILE_BASE64" ]; then
             echo "has_cert=true" >> "$GITHUB_OUTPUT"
           else
             echo "has_cert=false" >> "$GITHUB_OUTPUT"
@@ -97,6 +99,7 @@ jobs:
           KEYCHAIN_PATH=$RUNNER_TEMP/app-signing.keychain-db
           CERT_PATH=$RUNNER_TEMP/build_certificate.p12
           PROFILE_PATH=$RUNNER_TEMP/build_profile.mobileprovision
+          PROFILE_PLIST=$RUNNER_TEMP/profile.plist
 
           echo -n "$APPLE_CERTIFICATE_BASE64" | base64 --decode -o "$CERT_PATH"
           echo -n "$APPLE_PROVISIONING_PROFILE_BASE64" | base64 --decode -o "$PROFILE_PATH"
@@ -105,10 +108,15 @@ jobs:
           security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
           security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security import "$CERT_PATH" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
           security list-keychain -d user -s "$KEYCHAIN_PATH"
 
+          security cms -D -i "$PROFILE_PATH" > "$PROFILE_PLIST"
+          PROFILE_UUID=$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$PROFILE_PLIST")
+          PROFILE_NAME=$(/usr/libexec/PlistBuddy -c 'Print :Name' "$PROFILE_PLIST")
+
           mkdir -p ~/Library/MobileDevice/Provisioning\ Profiles
-          cp "$PROFILE_PATH" ~/Library/MobileDevice/Provisioning\ Profiles/orbit.mobileprovision
+          cp "$PROFILE_PATH" ~/Library/MobileDevice/Provisioning\ Profiles/"${PROFILE_UUID}.mobileprovision"
 
           xcodebuild \
             -project ios/App/App.xcodeproj \
@@ -117,7 +125,10 @@ jobs:
             -sdk iphoneos \
             -destination 'generic/platform=iOS' \
             -archivePath build/ios/Orbit.xcarchive \
+            CODE_SIGN_STYLE=Manual \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" \
+            CODE_SIGN_IDENTITY="Apple Distribution" \
             archive
 
           printf '%s\n' \
@@ -126,7 +137,10 @@ jobs:
             '<plist version="1.0"><dict>' \
             '  <key>method</key><string>app-store-connect</string>' \
             "  <key>teamID</key><string>${APPLE_TEAM_ID}</string>" \
-            '  <key>signingStyle</key><string>automatic</string>' \
+            '  <key>signingStyle</key><string>manual</string>' \
+            '  <key>provisioningProfiles</key><dict>' \
+            "    <key>com.hallmark.orbit</key><string>${PROFILE_NAME}</string>" \
+            '  </dict>' \
             '</dict></plist>' > build/ios/ExportOptions.plist
 
           xcodebuild \
@@ -145,7 +159,7 @@ jobs:
       - name: Upload iOS IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: orbit-ios-ipa
+          name: orbit-ios-ipa-${{ steps.signing.outputs.has_cert == 'true' && 'signed' || 'unsigned' }}
           path: |
             build/ios/Orbit-unsigned.ipa
             build/ios/export/*.ipa

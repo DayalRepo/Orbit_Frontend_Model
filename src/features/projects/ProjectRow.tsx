@@ -23,25 +23,25 @@ export function ProjectRow({ project: p, blockers }: { project: Project; blocker
       onClick={() => setProject(p.id)}
       className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 border-b border-line px-4 py-3.5 last:border-b-0 hover:bg-hover"
     >
-      <img src={projectImage(p.id)} alt="" loading="lazy" className="size-[60px] rounded-control object-cover" style={{ objectPosition: projectImagePosition(p.id) }} />
+      <img src={projectImage(p.id)} alt="" loading="lazy" className="size-12 rounded-control object-cover sm:size-[60px]" style={{ objectPosition: projectImagePosition(p.id) }} />
       <span className="min-w-0">
-        <span className="flex items-baseline justify-between gap-3">
-          <span className="truncate text-body font-semibold">{p.name}</span>
+        <span className="flex items-baseline justify-between gap-2">
+          <span className="line-clamp-2 text-body font-semibold leading-snug">{p.name}</span>
           <span className="shrink-0 text-label font-semibold tnum">{p.progress}%</span>
         </span>
         <Progress value={p.progress} className="mt-1.5" />
-        <span className="mt-1.5 block text-meta text-ink-2">
+        <span className="mt-1.5 block text-meta leading-snug text-ink-2">
           Finish {fmtDate(p.plan.likelyFinish)} ·{' '}
           <span className={cn('font-semibold', p.status === 'delayed' ? 'text-accent' : p.status === 'at_risk' ? 'text-warn' : 'text-ok')}>{finishText(p)}</span>
         </span>
         {money && (
-          <span className="block text-meta text-ink-2">
+          <span className="mt-0.5 block text-meta leading-snug text-ink-2">
             {inr(money.spent)} spent of {inr(money.budget)} ·{' '}
             <span className={cn(money.overBy > 1_00_000 && 'font-semibold text-bad')}>{budgetText(money)}</span>
           </span>
         )}
         {flag ? (
-          <span className="mt-0.5 block truncate text-meta">
+          <span className="mt-0.5 line-clamp-2 text-meta leading-snug">
             <span className="font-semibold text-bad">{blockers.length === 1 ? 'Stopped: ' : `${blockers.length} stopped: `}</span>
             {flag.title}
           </span>

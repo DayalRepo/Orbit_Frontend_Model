@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { Building2, CalendarDays, ClipboardCheck, ChartNoAxesColumn, Folder, House, Houses, LayoutDashboard, ListChecks, Package, PackageSearch, Users, Warehouse, type LucideIcon } from 'lucide-react'
+import { Building2, CalendarDays, ClipboardCheck, ClipboardList, ChartNoAxesColumn, Folder, House, Houses, LayoutDashboard, ListChecks, Package, PackageSearch, Receipt, ShieldAlert, Users, Warehouse, type LucideIcon } from 'lucide-react'
 import { buildIndex, hasUnits, lineState, thisWeekPlan, unitWords } from '@/features/build/model'
 import { isSiteBound } from '@/utils/permissions'
 import { todayIST } from '@/data/clock'
@@ -7,7 +7,7 @@ import { narrow, type Scope } from '@/utils/scope'
 import { toWorkItems } from '@/utils/work-items'
 import type { DB, Project, User } from '@/types'
 
-export type SectionKey = 'overview' | 'units' | 'progress' | 'quality' | 'plan' | 'labour' | 'work' | 'stores' | 'usage' | 'materials' | 'documents'
+export type SectionKey = 'overview' | 'units' | 'progress' | 'quality' | 'ncrs' | 'plan' | 'labour' | 'work' | 'stores' | 'passes' | 'usage' | 'materials' | 'invoices' | 'documents'
 
 interface SectionDef {
   value: SectionKey
@@ -19,6 +19,8 @@ interface SectionDef {
   store?: boolean
   /** Only where there is no site store */
   noStore?: boolean
+  /** Only roles with finance visibility */
+  finance?: boolean
 }
 
 const SECTIONS: SectionDef[] = [
@@ -26,12 +28,15 @@ const SECTIONS: SectionDef[] = [
   { value: 'units', label: 'Villas', icon: House, build: true },
   { value: 'progress', label: 'Progress', icon: ChartNoAxesColumn, build: true },
   { value: 'quality', label: 'QC', icon: ClipboardCheck, build: true },
+  { value: 'ncrs', label: 'NCRs', icon: ShieldAlert },
   { value: 'plan', label: 'Week plan', icon: CalendarDays, build: true },
   { value: 'labour', label: 'Headcount', icon: Users, build: true },
   { value: 'work', label: 'Work', icon: ListChecks },
   { value: 'stores', label: 'Stores', icon: Warehouse, store: true },
+  { value: 'passes', label: 'Passes', icon: ClipboardList },
   { value: 'usage', label: 'Material use', icon: PackageSearch, store: true },
   { value: 'materials', label: 'Material', icon: Package, noStore: true },
+  { value: 'invoices', label: 'Invoices', icon: Receipt, finance: true },
   { value: 'documents', label: 'Files', icon: Folder },
 ]
 
@@ -45,15 +50,15 @@ export const OLD_SECTION: Record<string, SectionKey> = { packages: 'work', tasks
 function roleSections(user: User, build: boolean): { keys: SectionKey[]; labels: Partial<Record<SectionKey, string>> } | null {
   // A villa project manager runs the whole site; their own queue lives in Work, so the project's Work tab would repeat it
   if (user.role === 'project_manager' && build) {
-    return { keys: ['overview', 'plan', 'labour', 'units', 'progress', 'quality', 'stores', 'usage', 'documents'], labels: { quality: 'Inspections', stores: 'Store' } }
+    return { keys: ['overview', 'plan', 'labour', 'units', 'progress', 'quality', 'ncrs', 'stores', 'passes', 'usage', 'invoices', 'documents'], labels: { quality: 'Inspections', stores: 'Store' } }
   }
   if (!isSiteBound(user)) return null
-  if (user.role === 'stores') return { keys: ['stores', 'materials'], labels: { stores: 'Store', materials: 'Material' } }
-  if (user.role === 'qc') return { keys: ['quality', 'units', 'documents'], labels: { quality: 'Inspections', documents: 'Drawings' } }
+  if (user.role === 'stores') return { keys: ['stores', 'passes', 'materials'], labels: { stores: 'Store', materials: 'Material' } }
+  if (user.role === 'qc') return { keys: ['quality', 'ncrs', 'units', 'documents'], labels: { quality: 'Inspections', documents: 'Drawings' } }
   // Site engineer: on villa sites the week plan, villas, QC and the store run the day
   return build
-    ? { keys: ['plan', 'units', 'quality', 'stores', 'labour', 'documents'], labels: { units: 'My villas', quality: 'Inspections', stores: 'Store', documents: 'Drawings' } }
-    : { keys: ['work', 'materials', 'documents'], labels: { documents: 'Drawings' } }
+    ? { keys: ['plan', 'units', 'quality', 'ncrs', 'stores', 'passes', 'labour', 'documents'], labels: { units: 'My villas', quality: 'Inspections', stores: 'Store', documents: 'Drawings' } }
+    : { keys: ['work', 'ncrs', 'passes', 'materials', 'documents'], labels: { documents: 'Drawings' } }
 }
 
 export interface ProjectSection extends SectionDef {
@@ -111,11 +116,14 @@ export function projectSections(scope: Scope, project: Project): ProjectSection[
     labour: user.role === 'site_engineer' && build && !counted ? 1 : undefined,
     work: classicWork + siteWork,
     quality,
+    ncrs: (db.ncrs ?? []).filter((n) => n.projectId === project.id && n.status !== 'closed' && n.status !== 'void').length || undefined,
+    passes: (db.materialPasses ?? []).filter((p) => p.projectId === project.id && (p.status === 'pending_approval' || p.status === 'approved')).length || undefined,
+    invoices: canSeeFinance ? ((db.invoices ?? []).filter((inv) => inv.projectId === project.id && inv.status !== 'paid' && inv.status !== 'void').length || undefined) : undefined,
     stores: !store ? undefined : db.storeRequests.filter((r) => openReq(r) && (user.role !== 'site_engineer' || r.requestedById === user.id)).length,
   }
   const words = unitWords(project.form)
   const role = roleSections(scope.user, build)
-  const fits = SECTIONS.filter((s) => (!s.build || build) && (!s.store || store) && (!s.noStore || !store))
+  const fits = SECTIONS.filter((s) => (!s.build || build) && (!s.store || store) && (!s.noStore || !store) && (!s.finance || canSeeFinance))
   const chosen = role ? role.keys.flatMap((k) => fits.filter((s) => s.value === k)) : fits
   return chosen.map((s) => ({
     ...s,

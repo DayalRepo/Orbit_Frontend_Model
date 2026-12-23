@@ -70,20 +70,30 @@
 
   --text-micro: 11px;
   --text-micro--line-height: 14px;
+  --text-caption: 12px;
+  --text-caption--line-height: 16px;
   --text-meta: 12px;
   --text-meta--line-height: 16px;
   --text-label: 13px;
   --text-label--line-height: 19px;
+  --text-row: 14px;
+  --text-row--line-height: 20px;
   --text-body: 14px;
   --text-body--line-height: 21px;
-  --text-lead: 17px;
-  --text-lead--line-height: 26px;
+  --text-section: 15px;
+  --text-section--line-height: 22px;
+  --text-lead: 16px;
+  --text-lead--line-height: 24px;
   --text-title: 20px;
   --text-title--line-height: 26px;
-  --text-hero: 26px;
-  --text-hero--line-height: 32px;
+  --text-hero: 24px;
+  --text-hero--line-height: 30px;
   --text-display: 28px;
-  --text-display--line-height: 32px;
+  --text-display--line-height: 34px;
+
+  --tracking-body: -0.006em;
+  --tracking-heading: -0.018em;
+  --tracking-label: 0em;
 
   --radius-control: 8px;
   --radius-menu: 12px;
@@ -137,17 +147,34 @@
   --av-5-bg: #e3f2f3; --av-5-fg: #13707c;
 }
 
-/* Platform-specific typography, shadows, and native mobile tuning */
+/* Platform-specific typography (Apple HIG SF Pro vs Android Material 3 Roboto), shadows, and native tuning */
 :root.platform-ios {
   --font-sans: -apple-system, 'SF Pro Text', 'SF Pro Display', 'Inter Variable', sans-serif;
-  --text-body: 15px;
-  --text-body--line-height: 21px;
+  --text-micro: 11px;
+  --text-micro--line-height: 13px;
+  --text-caption: 12px;
+  --text-caption--line-height: 16px;
+  --text-meta: 12px;
+  --text-meta--line-height: 16px;
   --text-label: 13px;
   --text-label--line-height: 18px;
+  --text-row: 15px;
+  --text-row--line-height: 20px;
+  --text-body: 15px;
+  --text-body--line-height: 21px;
+  --text-section: 16px;
+  --text-section--line-height: 22px;
+  --text-lead: 17px;
+  --text-lead--line-height: 24px;
   --text-title: 20px;
   --text-title--line-height: 25px;
   --text-hero: 26px;
   --text-hero--line-height: 32px;
+  --text-display: 28px;
+  --text-display--line-height: 34px;
+  --tracking-body: -0.012em;
+  --tracking-heading: -0.020em;
+  --tracking-label: 0em;
   --shadow-card: 0 0 0 0.5px var(--color-line), 0 1px 3px rgb(27 26 24 / 0.04);
   --shadow-float: 0 0 0 0.5px var(--color-line), 0 10px 32px rgb(0 0 0 / 0.16);
   --shadow-fab: 0 8px 24px -6px color-mix(in oklab, var(--color-tint) 55%, transparent);
@@ -155,14 +182,31 @@
 
 :root.platform-android {
   --font-sans: 'Roboto', 'Inter Variable', system-ui, sans-serif;
-  --text-body: 14px;
-  --text-body--line-height: 20px;
+  --text-micro: 11px;
+  --text-micro--line-height: 16px;
+  --text-caption: 12px;
+  --text-caption--line-height: 16px;
+  --text-meta: 12px;
+  --text-meta--line-height: 16px;
   --text-label: 14px;
   --text-label--line-height: 20px;
+  --text-row: 14px;
+  --text-row--line-height: 20px;
+  --text-body: 14px;
+  --text-body--line-height: 20px;
+  --text-section: 15px;
+  --text-section--line-height: 22px;
+  --text-lead: 16px;
+  --text-lead--line-height: 24px;
   --text-title: 20px;
-  --text-title--line-height: 26px;
+  --text-title--line-height: 28px;
   --text-hero: 24px;
   --text-hero--line-height: 32px;
+  --text-display: 28px;
+  --text-display--line-height: 36px;
+  --tracking-body: 0.005em;
+  --tracking-heading: -0.012em;
+  --tracking-label: 0.006em;
   --shadow-card: 0 0 0 1px var(--color-line), 0 1px 2px rgb(27 26 24 / 0.06);
   --shadow-float: 0 0 0 1px var(--color-line), 0 4px 12px rgb(0 0 0 / 0.12), 0 12px 28px rgb(0 0 0 / 0.16);
   --shadow-fab: 0 4px 10px rgb(0 0 0 / 0.22), 0 2px 4px rgb(0 0 0 / 0.12);
@@ -252,14 +296,18 @@
     background: var(--color-canvas);
     color: var(--color-ink);
     font-family: var(--font-sans);
-    font-size: 14px;
-    line-height: 21px;
-    letter-spacing: -0.008em;
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
+    letter-spacing: var(--tracking-body);
     overflow-x: hidden;
     overscroll-behavior-y: none;
   }
   h1, h2, h3 {
-    letter-spacing: -0.018em;
+    letter-spacing: var(--tracking-heading);
+  }
+  /* Respect Orbit design ceiling: no heavy 700 bold weights on UI prose */
+  strong, b {
+    font-weight: 600;
   }
   ::selection {
     background: var(--color-tint-soft);

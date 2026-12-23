@@ -29,11 +29,11 @@ const plural = (n: number, one: string, many = `${one}s`) => `${num(n)} ${n === 
 
 function ActionRow({ icon, title, detail, action }: { icon: React.ReactNode; title: string; detail: string; action: React.ReactNode }) {
   return (
-    <div className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-b-0">
-      <span className="flex size-8 shrink-0 items-center justify-center rounded-control bg-subtle text-ink-2">{icon}</span>
+    <div className="flex items-start gap-3 border-b border-line px-3.5 py-3 last:border-b-0 sm:items-center sm:px-4">
+      <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-control bg-subtle text-ink-2 sm:mt-0">{icon}</span>
       <span className="min-w-0 flex-1">
-        <span className="line-clamp-2 text-body font-medium">{title}</span>
-        <span className="block truncate text-meta text-ink-2">{detail}</span>
+        <span className="line-clamp-2 text-body font-medium leading-snug">{title}</span>
+        <span className="mt-0.5 line-clamp-2 text-meta leading-snug text-ink-2">{detail}</span>
       </span>
       <span className="shrink-0">{action}</span>
     </div>
@@ -169,10 +169,10 @@ export function VillaManagerHome({ scope, project }: { scope: Scope; project: Pr
         <Section tour="pm-material" title="Holding up material" action={<Link to={`${base}/stores`} className="inline-flex items-center gap-1 text-label font-medium text-tint hover:underline">Open store <ArrowRight size={14} /></Link>}>
           <Panel>
             {short.map((s) => (
-              <div key={s.item.id} className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-b-0">
+              <div key={s.item.id} className="flex flex-col gap-1 border-b border-line px-3.5 py-3 last:border-b-0 sm:flex-row sm:items-center sm:gap-3 sm:px-4">
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate text-label font-medium">{s.item.name}</span>
-                  <span className="block truncate text-meta text-accent">Short by {fmtQty(s.short, s.item.unit)} · {fmtQty(Math.max(0, s.stock), s.item.unit)} in store, site wants {fmtQty(s.wanted, s.item.unit)}</span>
+                  <span className="line-clamp-2 text-label font-medium leading-snug">{s.item.name}</span>
+                  <span className="mt-0.5 line-clamp-2 text-meta leading-snug text-accent">Short by {fmtQty(s.short, s.item.unit)} · {fmtQty(Math.max(0, s.stock), s.item.unit)} in store, site wants {fmtQty(s.wanted, s.item.unit)}</span>
                 </span>
                 <span className="shrink-0 text-meta text-ink-2 tnum">{s.ordered > s.received ? `${fmtQty(s.ordered - s.received, s.item.unit)} ordered` : s.indented ? 'Indent raised' : 'Nothing ordered'}</span>
               </div>
@@ -181,10 +181,10 @@ export function VillaManagerHome({ scope, project }: { scope: Scope; project: Pr
               const vendor = db.orgs.find((o) => o.id === p.vendorId)
               const it = db.boq.find((b) => b.id === p.lines[0]?.itemId)
               return (
-                <div key={p.id} className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-b-0">
+                <div key={p.id} className="flex flex-col gap-1 border-b border-line px-3.5 py-3 last:border-b-0 sm:flex-row sm:items-center sm:gap-3 sm:px-4">
                   <span className="min-w-0 flex-1">
-                    <span className="block truncate text-label font-medium">{p.code}, {vendor?.name}</span>
-                    <span className="block truncate text-meta text-ink-2">{it?.name}{it ? `, ${fmtQty(p.lines[0].qty, it.unit)}` : ''}</span>
+                    <span className="line-clamp-2 text-label font-medium leading-snug">{p.code}, {vendor?.name}</span>
+                    <span className="mt-0.5 line-clamp-2 text-meta leading-snug text-ink-2">{it?.name}{it ? `, ${fmtQty(p.lines[0].qty, it.unit)}` : ''}</span>
                   </span>
                   <span className="shrink-0 text-meta font-semibold text-accent">{dueLabel(p.deliveryBy).text}</span>
                 </div>

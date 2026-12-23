@@ -67,7 +67,7 @@ export function TaskForm({ prefill, onClose, onDone }: FormProps) {
   )
 }
 
-const CATEGORIES: IssueCategory[] = ['Safety', 'Quality', 'Contractor', 'Design', 'Material', 'Money']
+const CATEGORIES: IssueCategory[] = ['Safety', 'Quality', 'Contractor', 'Design', 'Material', 'Money', 'Delay']
 const AREAS = ['Basement', 'Podium', 'Floor 10', 'Floor 11', 'Floor 12', 'Floor 13', 'Façade', 'External']
 
 export function IssueForm({ prefill, onClose, onDone }: FormProps) {
@@ -98,6 +98,9 @@ export function IssueForm({ prefill, onClose, onDone }: FormProps) {
     const i = createIssue({
       title, category, description, projectId: pf.projectId, towerId: pf.towerId, workPackageId: pf.workPackageId,
       location, priority, ownerId, due, attachments: photos, source,
+      isDelayIssue: category === 'Delay',
+      delayCause: category === 'Delay' ? 'Material' : undefined,
+      delayDays: category === 'Delay' ? 1 : 0,
     })
     onDone(`${i.code} reported`, { kind: 'issue', id: i.id })
   }

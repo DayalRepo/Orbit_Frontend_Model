@@ -70,9 +70,11 @@ export async function flushMutations(): Promise<{ flushed: number; remaining: nu
 
     for (const item of current) {
       try {
-        await apiRequest('/sync/mutations', {
+        await apiRequest('/v1/sync/mutations', {
           method: 'POST',
-          body: JSON.stringify(item),
+          body: JSON.stringify({
+            mutations: [{ id: item.id, kind: item.action, payload: (item.payload ?? {}) as Record<string, unknown> }],
+          }),
         })
         flushed++
       } catch {

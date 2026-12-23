@@ -1,0 +1,60 @@
+services:
+  orbit-redis:
+    image: redis:7.4-alpine
+    container_name: orbit-redis
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "128mb", "--maxmemory-policy", "allkeys-lru"]
+    ports:
+      - "6380:6379"
+    volumes:
+      - orbit_redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    restart: unless-stopped
+
+  orbit-postgres:
+    image: pgvector/pgvector:pg18
+    container_name: orbit-postgres
+    ports:
+      - "5433:5432"
+    environment:
+      POSTGRES_DB: orbit_analytics
+      POSTGRES_USER: orbit
+      POSTGRES_PASSWORD: orbit-local-dev-password
+    volumes:
+      - orbit_postgres_data:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U orbit -d orbit_analytics"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  orbit-api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: orbit-cloudflare-api
+    depends_on:
+      orbit-redis:
+        condition: service_healthy
+    ports:
+      - "8787:8787"
+    environment:
+      APP_ENV: docker
+      ALLOW_DEMO_OTP: "true"
+      DEMO_OTP_CODE: "123456"
+      JWT_SECRET: "orbit-docker-local-test-secret-key-2026"
+      SMS_PROVIDER: demo
+      REDIS_URL: "redis://orbit-redis:6379"
+      STORAGE_BACKEND: "docker-r2-volume"
+    volumes:
+      - orbit_cf_state:/app/.cloudflare
+    restart: unless-stopped
+
+volumes:
+  orbit_cf_state:
+  orbit_redis_data:
+  orbit_postgres_data:

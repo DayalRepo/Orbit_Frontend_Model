@@ -3,5 +3,5 @@
     <string name="app_name">Orbit</string>
     <string name="title_activity_main">Orbit</string>
     <string name="package_name">com.hallmark.orbit</string>
-    <string name="custom_url_scheme">com.hallmark.orbit</string>
+    <string name="custom_url_scheme">orbit</string>
 </resources>

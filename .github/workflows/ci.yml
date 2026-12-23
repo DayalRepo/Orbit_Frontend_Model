@@ -7,7 +7,8 @@ on:
     branches: [main]
 
 jobs:
-  verify:
+  frontend:
+    name: Frontend (Typecheck, Tests & Build)
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -25,8 +26,32 @@ jobs:
       - name: TypeScript typecheck
         run: npx tsc -b
 
-      - name: Run unit tests
+      - name: Run unit & workflow tests
         run: npm test
 
       - name: Build production web bundle
         run: npm run build
+
+  backend:
+    name: Backend (SQL Migrations, Typecheck & Runtime Tests)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: npm install --no-audit --no-fund
+
+      - name: TypeScript typecheck
+        working-directory: backend
+        run: npm run typecheck
+
+      - name: Run unit & SQLite/R2/KV Worker runtime tests
+        working-directory: backend
+        run: npm test

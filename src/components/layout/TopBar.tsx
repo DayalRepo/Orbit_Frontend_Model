@@ -8,7 +8,6 @@ import { useShell } from '@/store/shell'
 import { useUI } from '@/store/ui'
 import { cn } from '@/utils/format'
 import { useScope } from '@/utils/scope'
-import { HelpButton } from '@/features/tour/HelpButton'
 import { useCreateActions } from './create'
 import { ProjectSelector } from './ProjectSelector'
 import { useBadges } from './nav'
@@ -179,7 +178,6 @@ export function DesktopTopBar() {
           <kbd className="ml-auto rounded-[5px] px-1.5 font-sans text-micro text-ink-3 shadow-[inset_0_0_0_1px_var(--color-line)]">⌘K</kbd>
         </button>
         <CreateMenu />
-        <HelpButton />
         <BellButton />
       </div>
     </div>

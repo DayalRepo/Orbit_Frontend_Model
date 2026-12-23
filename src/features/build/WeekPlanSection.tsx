@@ -188,8 +188,8 @@ export function PlanList({ ix, plan, engineer, editable, compact }: { ix: BuildI
                   </button>
                 ) : null}
                 <button disabled={!unit} onClick={() => unit && openUnit(unit.id)} className={cn('min-w-0 flex-1 text-left', unit && 'hover:text-tint')}>
-                  <span className={cn('block text-label', st === 'done' && 'text-ink-2')}>{lineText(ix, l)}</span>
-                  {l.waitingFor && st !== 'done' && <span className="block truncate text-meta text-accent">After {l.waitingFor.toLowerCase()}</span>}
+                  <span className={cn('block text-label leading-snug', st === 'done' && 'text-ink-2')}>{lineText(ix, l)}</span>
+                  {l.waitingFor && st !== 'done' && <span className="mt-0.5 line-clamp-2 text-meta leading-snug text-accent">After {l.waitingFor.toLowerCase()}</span>}
                 </button>
                 {!(l.text && editable) && <Status tone={LINE[st].tone} className="shrink-0">{LINE[st].label}</Status>}
                 {editable && plan && !compact && (
@@ -230,8 +230,8 @@ export function EngineersTable({ ix, db, project, onPick }: { ix: BuildIndex; db
           <span className="flex min-w-0 items-center gap-2.5">
             <Avatar user={u} size={28} />
             <span className="min-w-0">
-              <span className="block truncate text-label font-semibold">{u.name}</span>
-              <span className="block truncate text-meta text-ink-2">{villas} {wordsOf(ix).many}{plan ? '' : ' · no plan yet'}</span>
+              <span className="line-clamp-2 text-label font-semibold leading-snug">{u.name}</span>
+              <span className="block text-meta leading-snug text-ink-2">{villas} {wordsOf(ix).many}{plan ? '' : ' · no plan yet'}</span>
             </span>
           </span>
           <span className="min-w-0 max-md:col-span-2 max-md:row-start-2">

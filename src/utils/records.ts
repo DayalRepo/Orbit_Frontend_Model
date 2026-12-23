@@ -16,6 +16,9 @@ export const KIND_LABEL: Record<RecordKind, string> = {
   work_package: 'Work type',
   inspection: 'QC check',
   store_request: 'Store request',
+  ncr: 'NCR',
+  material_pass: 'Material pass',
+  invoice: 'Invoice',
 }
 
 export interface RecordSummary {
@@ -88,6 +91,18 @@ export function summarise(data: ScopedData, db: DB, ref: RecordRef): RecordSumma
       const item = db.boq.find((b) => b.id === x.itemId)
       const unit = db.units.find((u) => u.id === x.unitId)
       return { code: x.code, title: `${item?.name ?? 'Material'}, ${x.qty} ${item?.unit ?? ''}${unit ? ` for ${unit.name}` : ''}`, kindLabel, projectId: x.projectId }
+    }
+    case 'ncr': {
+      const ncr = db.ncrs?.find((x) => x.id === ref.id)
+      return ncr ? { code: ncr.ncrCode, title: ncr.title, kindLabel, projectId: ncr.projectId } : null
+    }
+    case 'material_pass': {
+      const p = db.materialPasses?.find((x) => x.id === ref.id)
+      return p ? { code: p.passCode, title: p.title, kindLabel, projectId: p.projectId } : null
+    }
+    case 'invoice': {
+      const inv = db.invoices?.find((x) => x.id === ref.id)
+      return inv ? { code: inv.invoiceCode, title: inv.title, kindLabel, projectId: inv.projectId } : null
     }
   }
 }

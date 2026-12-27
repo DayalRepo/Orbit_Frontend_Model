@@ -259,4 +259,92 @@ describeIfDocker('Orbit Cloudflare API (Docker integration)', () => {
     })
     expect(delMedia.status).toBe(200)
   })
+
+  it('supports Safety Officer, QC Manager, Project Lead, Store Dashboard & KV cross-role sync version bump', async () => {
+    // 1. Safety Officer (+919000000008) logs a safety inspection & verifies Safety Dashboard
+    const safVer = await fetch(`${BASE_URL}/v1/auth/verify-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '+919000000008', otp: '123456', devicePlatform: 'android' }),
+    })
+    expect(safVer.status).toBe(200)
+    const { accessToken: safetyToken } = (await safVer.json()) as { accessToken: string }
+
+    const verBeforeRes = await fetch(`${BASE_URL}/v1/bootstrap/version`, {
+      headers: { Authorization: `Bearer ${execToken}` },
+    })
+    expect(verBeforeRes.status).toBe(200)
+    const verBefore = ((await verBeforeRes.json()) as { version: string }).version
+
+    const safCreate = await fetch(`${BASE_URL}/v1/safety/records`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${safetyToken}` },
+      body: JSON.stringify({
+        projectId: 'p-meadows',
+        kind: 'ptw',
+        title: 'Height Work PTW — Villa 124 elevation',
+        location: 'Road 7, Villa 124',
+        severity: 'high',
+        permitType: 'Working at Height',
+        permitValidUntil: '2026-12-31',
+        attendeesCount: 5,
+      }),
+    })
+    expect(safCreate.status).toBe(201)
+    const createdSafety = (await safCreate.json()) as { id: string }
+
+    const safDash = await fetch(`${BASE_URL}/v1/safety/dashboard/p-meadows`, {
+      headers: { Authorization: `Bearer ${safetyToken}` },
+    })
+    expect(safDash.status).toBe(200)
+    const safBody = (await safDash.json()) as { kpis: { activePtws: number } }
+    expect(safBody.kpis.activePtws).toBeGreaterThanOrEqual(1)
+
+    // Verify cross-role sync version bumped automatically
+    const verAfterRes = await fetch(`${BASE_URL}/v1/bootstrap/version`, {
+      headers: { Authorization: `Bearer ${execToken}` },
+    })
+    const verAfter = ((await verAfterRes.json()) as { version: string }).version
+    expect(verAfter).not.toBe(verBefore)
+
+    // Clean up test PTW
+    const safDel = await fetch(`${BASE_URL}/v1/safety/records/${createdSafety.id}`, {
+      method: 'DELETE',
+      headers: { Authorization: `Bearer ${safetyToken}` },
+    })
+    expect(safDel.status).toBe(200)
+
+    // 2. QC Manager (+919000000004) dashboard + Project Lead (+919000000050) all-projects check + Store Dashboard
+    const qcVer = await fetch(`${BASE_URL}/v1/auth/verify-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '+919000000004', otp: '123456', devicePlatform: 'ios' }),
+    })
+    expect(qcVer.status).toBe(200)
+    const { accessToken: qcToken } = (await qcVer.json()) as { accessToken: string }
+    const qcDash = await fetch(`${BASE_URL}/v1/build/qc-dashboard/p-meadows`, {
+      headers: { Authorization: `Bearer ${qcToken}` },
+    })
+    expect(qcDash.status).toBe(200)
+
+    const leadVer = await fetch(`${BASE_URL}/v1/auth/verify-otp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '+919000000050', otp: '123456', devicePlatform: 'android' }),
+    })
+    expect(leadVer.status).toBe(200)
+    const { accessToken: leadToken } = (await leadVer.json()) as { accessToken: string }
+    const leadBoot = await fetch(`${BASE_URL}/v1/bootstrap`, {
+      headers: { Authorization: `Bearer ${leadToken}` },
+    })
+    expect(leadBoot.status).toBe(200)
+    const leadData = (await leadBoot.json()) as { projects: unknown[]; safetyInspections: unknown[] }
+    expect(leadData.projects.length).toBe(7)
+    expect(leadData.safetyInspections.length).toBeGreaterThanOrEqual(1)
+
+    const storeDash = await fetch(`${BASE_URL}/v1/stores/dashboard/p-meadows`, {
+      headers: { Authorization: `Bearer ${leadToken}` },
+    })
+    expect(storeDash.status).toBe(200)
+  })
 })

@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { Building2, CalendarDays, ClipboardCheck, ClipboardList, ChartNoAxesColumn, Folder, House, Houses, LayoutDashboard, ListChecks, Package, PackageSearch, Receipt, ShieldAlert, Users, Warehouse, type LucideIcon } from 'lucide-react'
+import { Building2, CalendarDays, ClipboardCheck, ClipboardList, ChartNoAxesColumn, Folder, HardHat, House, Houses, LayoutDashboard, ListChecks, Package, PackageSearch, Receipt, ShieldAlert, Users, Warehouse, type LucideIcon } from 'lucide-react'
 import { buildIndex, hasUnits, lineState, thisWeekPlan, unitWords } from '@/features/build/model'
 import { isSiteBound } from '@/utils/permissions'
 import { todayIST } from '@/data/clock'
@@ -7,7 +7,7 @@ import { narrow, type Scope } from '@/utils/scope'
 import { toWorkItems } from '@/utils/work-items'
 import type { DB, Project, User } from '@/types'
 
-export type SectionKey = 'overview' | 'units' | 'progress' | 'quality' | 'ncrs' | 'plan' | 'labour' | 'work' | 'stores' | 'passes' | 'usage' | 'materials' | 'invoices' | 'documents'
+export type SectionKey = 'overview' | 'units' | 'progress' | 'quality' | 'safety' | 'ncrs' | 'plan' | 'labour' | 'work' | 'stores' | 'passes' | 'usage' | 'materials' | 'invoices' | 'documents'
 
 interface SectionDef {
   value: SectionKey
@@ -28,6 +28,7 @@ const SECTIONS: SectionDef[] = [
   { value: 'units', label: 'Villas', icon: House, build: true },
   { value: 'progress', label: 'Progress', icon: ChartNoAxesColumn, build: true },
   { value: 'quality', label: 'QC', icon: ClipboardCheck, build: true },
+  { value: 'safety', label: 'Safety', icon: HardHat },
   { value: 'ncrs', label: 'NCRs', icon: ShieldAlert },
   { value: 'plan', label: 'Week plan', icon: CalendarDays, build: true },
   { value: 'labour', label: 'Headcount', icon: Users, build: true },
@@ -48,13 +49,16 @@ export const OLD_SECTION: Record<string, SectionKey> = { packages: 'work', tasks
  * they use them, under the names they use. Everyone else sees every section.
  */
 function roleSections(user: User, build: boolean): { keys: SectionKey[]; labels: Partial<Record<SectionKey, string>> } | null {
-  // A villa project manager runs the whole site; their own queue lives in Work, so the project's Work tab would repeat it
-  if (user.role === 'project_manager' && build) {
-    return { keys: ['overview', 'plan', 'labour', 'units', 'progress', 'quality', 'ncrs', 'stores', 'passes', 'usage', 'invoices', 'documents'], labels: { quality: 'Inspections', stores: 'Store' } }
+  // Villa project managers & project leads use the structured operational workspace
+  if ((user.role === 'project_manager' || user.role === 'project_lead') && build) {
+    return { keys: ['overview', 'plan', 'labour', 'units', 'progress', 'quality', 'safety', 'ncrs', 'stores', 'passes', 'usage', 'invoices', 'documents'], labels: { quality: 'Inspections', stores: 'Store' } }
+  }
+  if (user.role === 'safety') {
+    return { keys: ['safety', 'ncrs', 'work', 'documents'], labels: { documents: 'Files' } }
   }
   if (!isSiteBound(user)) return null
   if (user.role === 'stores') return { keys: ['stores', 'passes', 'materials'], labels: { stores: 'Store', materials: 'Material' } }
-  if (user.role === 'qc') return { keys: ['quality', 'ncrs', 'units', 'documents'], labels: { quality: 'Inspections', documents: 'Drawings' } }
+  if (user.role === 'qc') return { keys: ['quality', 'ncrs', 'safety', 'units', 'documents'], labels: { quality: 'Inspections', documents: 'Drawings' } }
   // Site engineer: on villa sites the week plan, villas, QC and the store run the day
   return build
     ? { keys: ['plan', 'units', 'quality', 'ncrs', 'stores', 'passes', 'labour', 'documents'], labels: { units: 'My villas', quality: 'Inspections', stores: 'Store', documents: 'Drawings' } }
@@ -116,6 +120,7 @@ export function projectSections(scope: Scope, project: Project): ProjectSection[
     labour: user.role === 'site_engineer' && build && !counted ? 1 : undefined,
     work: classicWork + siteWork,
     quality,
+    safety: (db.safetyInspections ?? []).filter((s) => s.projectId === project.id && (s.status === 'open' || s.status === 'action_required' || s.status === 'active')).length || undefined,
     ncrs: (db.ncrs ?? []).filter((n) => n.projectId === project.id && n.status !== 'closed' && n.status !== 'void').length || undefined,
     passes: (db.materialPasses ?? []).filter((p) => p.projectId === project.id && (p.status === 'pending_approval' || p.status === 'approved')).length || undefined,
     invoices: canSeeFinance ? ((db.invoices ?? []).filter((inv) => inv.projectId === project.id && inv.status !== 'paid' && inv.status !== 'void').length || undefined) : undefined,

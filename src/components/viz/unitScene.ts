@@ -1,5 +1,7 @@
 import * as THREE from 'three'
 import { currentOf, isTowerSite, plotOf, type BuildIndex, type CellState } from '@/features/build/model'
+import { createProceduralTextures } from '@/features/site-3d/engine/textures'
+import type { ClimatePreset } from '@/features/site-3d/engine/environment'
 import type { Project, Unit } from '@/types'
 
 /**
@@ -27,17 +29,19 @@ export interface UnitScene {
   halfD: number
   /** Towers turn on the board; a villa plan reads best held still from the south */
   kind: 'villas' | 'towers'
+  setClimate?: (climate: ClimatePreset) => void
+  disposeTextures?: () => void
 }
 
-/** Colours a unit takes for the state of its work in hand. The card legend reads the same values. */
+/** Vivid, high-contrast status colours legible on Android & iOS in both Light and Dark themes. */
 export const STATE_HEX: Partial<Record<CellState, number>> = {
-  in_progress: 0xb8b2a7,
-  qc: 0xe9b04a,
-  check_before: 0xe9b04a,
-  survey: 0xe9b04a,
-  rework: 0xec746b,
-  ncr: 0xd9483d,
-  waiting: 0xf2964b,
+  in_progress: 0x2563eb,
+  qc: 0xeab308,
+  check_before: 0xeab308,
+  survey: 0xeab308,
+  rework: 0xef4444,
+  ncr: 0xb91c1c,
+  waiting: 0xf97316,
 }
 
 const ATTENTION: CellState[] = ['qc', 'check_before', 'survey', 'rework', 'ncr', 'waiting']
@@ -57,36 +61,37 @@ export const hexCss = (h: number) => `#${h.toString(16).padStart(6, '0')}`
 
 function palette(dark: boolean) {
   return {
-    board: dark ? 0x2a2926 : 0xf1efea,
-    road: dark ? 0x3b3935 : 0xd9d6cf,
-    marking: dark ? 0x5a5751 : 0xf7f6f3,
-    plot: dark ? 0x34322e : 0xebe5d8,
-    earth: dark ? 0x4a4038 : 0xd9c6a6,
-    lawn: dark ? 0x3b4a36 : 0xd2e2c4,
-    concrete: 0xd7d5d0,
-    block: 0xd8c8b4,
-    plaster: 0xfbfaf6,
-    paint: 0xf4e8d6,
-    glass: 0xa9c7de,
-    timber: 0xc39a74,
-    steel: 0x9c9ca3,
-    leaf: 0xa8c49b,
-    trunk: 0xb8a28b,
-    clay: dark ? 0xb9b4ab : 0xe7e3dc,
-    ghost: dark ? 0x4a4843 : 0xe4e1db,
-    ink: dark ? '#a5a29b' : '#66625b',
+    board: dark ? 0x202722 : 0x7ca665,
+    road: dark ? 0x272b33 : 0x3c414a,
+    marking: dark ? 0x9ca3af : 0xf8fafc,
+    plot: dark ? 0x3b362e : 0xd2c0a5,
+    earth: dark ? 0x5c4632 : 0xb88b5d,
+    lawn: dark ? 0x2f5e36 : 0x4f9147,
+    concrete: dark ? 0x8a9099 : 0x9ea4ad,
+    block: dark ? 0xa37c5b : 0xc4916a,
+    plaster: dark ? 0xd9d3c7 : 0xf2ece1,
+    paint: dark ? 0xe3d4bc : 0xe9d6b8,
+    trim: dark ? 0x374151 : 0x6c4631,
+    glass: dark ? 0x437fb0 : 0x2f6fa3,
+    timber: dark ? 0x8f592c : 0x9c5f30,
+    steel: dark ? 0x6e7685 : 0x5e6673,
+    leaf: dark ? 0x2f6b38 : 0x3d803c,
+    trunk: dark ? 0x6e4e35 : 0x7d593c,
+    clay: dark ? 0x4b515c : 0xc7c2b8,
+    ghost: dark ? 0x5a6270 : 0xb8c0cc,
+    ink: dark ? '#e5e7eb' : '#ffffff',
   }
 }
 
 /* ── Instanced batches ────────────────────────────────────────────── */
 
-type Part = 'solid' | 'glass' | 'ghost' | 'leaf'
+type Part = 'solid' | 'glass' | 'ghost' | 'leaf' | 'road' | 'solar'
 
 const BOX = new THREE.BoxGeometry(1, 1, 1)
 const BLOB = new THREE.IcosahedronGeometry(1, 1)
 
 class Batch {
-  private items: Record<Part, { m: THREE.Matrix4; c: THREE.Color }[]> = { solid: [], glass: [], ghost: [], leaf: [] }
+  private items: Record<Part, { m: THREE.Matrix4; c: THREE.Color }[]> = { solid: [], glass: [], ghost: [], leaf: [], road: [], solar: [] }
   private q = new THREE.Quaternion()
 
   /** A box whose y is its underside, placed in `frame` (a villa's plot, say) */
@@ -103,12 +108,16 @@ class Batch {
     this.items.leaf.push({ m, c: new THREE.Color(pal.leaf) })
   }
 
-  build(parent: THREE.Object3D) {
+  build(parent: THREE.Object3D, dark: boolean) {
+    const tex = createProceduralTextures(dark)
+    const glassMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.16, metalness: 0.32 })
     const mats: Record<Part, THREE.Material> = {
-      solid: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.85 }),
-      glass: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.3 }),
-      ghost: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1, transparent: true, opacity: 0.42, depthWrite: false }),
-      leaf: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, flatShading: true }),
+      solid: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78 }),
+      glass: glassMat,
+      ghost: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, transparent: true, opacity: 0.34, depthWrite: false }),
+      leaf: new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.84, flatShading: true }),
+      road: new THREE.MeshStandardMaterial({ map: tex.asphalt, bumpMap: tex.asphaltBump, bumpScale: 0.015, color: dark ? 0x7c828c : 0x8b919c, roughness: 0.88 }),
+      solar: new THREE.MeshStandardMaterial({ map: tex.solar, roughness: 0.24, metalness: 0.42 }),
     }
     for (const part of Object.keys(this.items) as Part[]) {
       const list = this.items[part]
@@ -123,10 +132,19 @@ class Batch {
       })
       mesh.instanceMatrix.needsUpdate = true
       if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true
-      mesh.castShadow = part !== 'ghost'
+      mesh.castShadow = part !== 'ghost' && part !== 'road'
       mesh.receiveShadow = true
       mesh.computeBoundingSphere()
       parent.add(mesh)
+    }
+    return {
+      setClimate: (climate: ClimatePreset) => {
+        const evening = climate === 'evening'
+        const golden = climate === 'golden'
+        glassMat.emissive.setHex(evening ? 0xc88a32 : golden ? 0x523414 : 0x000000)
+        glassMat.emissiveIntensity = evening ? 0.65 : golden ? 0.14 : 0
+      },
+      disposeTextures: () => tex.dispose(),
     }
   }
 }
@@ -245,19 +263,24 @@ function buildVillas(ix: BuildIndex, look: Look): UnitScene {
     return { x: -totalW / 2 + col * (bandW + SPINE) + bandW / 2, z: -totalD / 2 + row * bandD + bandD / 2 }
   }
 
-  // Roads, their names, and the cross roads between blocks
+  // Roads with textured asphalt, raised curbs, sidewalks, and cross spines
   ix.zones.forEach((z, r) => {
     const c = roadCentre(r)
-    batch.box('solid', pal.road, bandW + (cols > 1 ? SPINE : 1.2), 0.012, ROAD_W, c.x, 0, c.z)
-    for (let k = 0; k < perSide; k++) batch.box('solid', pal.marking, 0.32, 0.004, 0.03, c.x - bandW / 2 + PLOT_W * (k + 0.5), 0.012, c.z)
+    const roadLen = bandW + (cols > 1 ? SPINE : 1.2)
+    batch.box('road', 0xffffff, roadLen, 0.015, ROAD_W, c.x, 0, c.z)
+    // Raised concrete curbs along both sides of each villa avenue
+    batch.box('solid', pal.concrete, roadLen, 0.028, 0.045, c.x, 0, c.z - ROAD_W / 2 - 0.02)
+    batch.box('solid', pal.concrete, roadLen, 0.028, 0.045, c.x, 0, c.z + ROAD_W / 2 + 0.02)
     const tag = label(z.name, pal.ink, 2.4)
-    tag.position.set(c.x - bandW / 2 + 1.25, 0.02, c.z)
+    tag.position.set(c.x - bandW / 2 + 1.25, 0.022, c.z)
     group.add(tag)
   })
   for (let col = 1; col < cols; col++) {
     const x = -totalW / 2 + col * (bandW + SPINE) - SPINE / 2
-    batch.box('solid', pal.road, ROAD_W, 0.011, totalD, x, 0, 0)
-    for (let t = 0; t < rows * 2; t++) batch.tree(x - ROAD_W / 2 - 0.12, -totalD / 2 + (t + 0.5) * (totalD / (rows * 2)), 1, pal)
+    batch.box('road', 0xffffff, ROAD_W, 0.014, totalD, x, 0, 0)
+    batch.box('solid', pal.concrete, 0.045, 0.028, totalD, x - ROAD_W / 2 - 0.02, 0, 0)
+    batch.box('solid', pal.concrete, 0.045, 0.028, totalD, x + ROAD_W / 2 + 0.02, 0, 0)
+    for (let t = 0; t < rows * 2; t++) batch.tree(x - ROAD_W / 2 - 0.16, -totalD / 2 + (t + 0.5) * (totalD / (rows * 2)), 1.05, pal)
   }
 
   const frame = new THREE.Matrix4()
@@ -309,20 +332,29 @@ function buildVillas(ix: BuildIndex, look: Look): UnitScene {
       } else {
         for (const px of [-1, 1]) for (const pz of [-1, 1]) batch.box('solid', tint(u.id, pal.concrete), 0.05, STOREY - 0.025, 0.05, (px * (HOUSE_W - 0.05)) / 2, y, zc + (pz * (d - 0.05)) / 2, frame)
       }
-      batch.box('solid', tint(u.id, attention ? body : walls ? pal.plaster : pal.concrete), HOUSE_W + 0.04, 0.025, d + 0.04, 0, y + STOREY - 0.025, zc, frame)
+      batch.box('solid', tint(u.id, attention ? body : walls ? pal.trim : pal.concrete), HOUSE_W + 0.05, 0.028, d + 0.05, 0, y + STOREY - 0.028, zc, frame)
     }
     const builtTop = base + slabs * STOREY
 
-    // Terrace parapet and stair headroom once the roof slab is cast
+    // Terrace parapet, stair headroom, pergola & rooftop solar once roof slab is cast
+    const is4BHK = /4\s*bhk/i.test(u.typology)
     if (slabs === 3) {
-      const d = HOUSE_D * 0.66
-      const zc = HOUSE_Z - HOUSE_D * 0.17
+      const d = HOUSE_D * (is4BHK ? 0.74 : 0.66)
+      const zc = HOUSE_Z - HOUSE_D * (is4BHK ? 0.13 : 0.17)
       const head = passed(u, S.stair)
       batch.box('solid', tint(u.id, body), HOUSE_W, 0.06, 0.02, 0, builtTop, zc + d / 2, frame)
       batch.box('solid', tint(u.id, body), HOUSE_W, 0.06, 0.02, 0, builtTop, zc - d / 2, frame)
       if (head) batch.box('solid', tint(u.id, body), 0.3, 0.24, 0.3, HOUSE_W / 2 - 0.17, builtTop, zc - d / 2 + 0.17, frame)
       // Front terrace railing on the first floor roof
-      batch.box('solid', tint(u.id, body), HOUSE_W, 0.05, 0.02, 0, base + 2 * STOREY, HOUSE_Z + HOUSE_D / 2, frame)
+      batch.box('glass', tint(u.id, pal.glass), HOUSE_W * 0.86, 0.06, 0.014, 0, base + 2 * STOREY, HOUSE_Z + HOUSE_D / 2, frame)
+      // Carport pergola & rooftop solar array on finished villas
+      if ((painted || handed) && !attention) {
+        batch.box('solid', tint(u.id, pal.timber), 0.34, 0.025, 0.28, 0.28, base + STOREY - 0.02, HOUSE_Z + HOUSE_D / 2 + 0.14, frame)
+        if (is4BHK) {
+          batch.box('solid', tint(u.id, pal.timber), 0.42, 0.025, 0.24, -0.18, base + 2 * STOREY + 0.14, HOUSE_Z + HOUSE_D / 2 - 0.14, frame)
+        }
+        batch.box('solar', 0xffffff, 0.38, 0.02, 0.24, -0.15, builtTop + 0.03, zc - 0.06, frame)
+      }
     }
 
     // The work in hand, in its state's colour: the storey going up, or the roof while finishing
@@ -369,9 +401,9 @@ function buildVillas(ix: BuildIndex, look: Look): UnitScene {
     batch.tree(x, halfD - 0.35, 1, pal)
   }
 
-  batch.build(group)
+  const builtBatch = batch.build(group, look.dark)
   roundedBoard(group, halfW, halfD, pal.board)
-  return { group, hits: [hitMesh(hits)], bounds, halfW, halfD, kind: 'villas' }
+  return { group, hits: [hitMesh(hits)], bounds, halfW, halfD, kind: 'villas', ...builtBatch }
 }
 
 /* ── Towers: every floor from its own stages ──────────────────────── */
@@ -405,9 +437,9 @@ function buildTowers(ix: BuildIndex, project: Project, look: Look): UnitScene {
     const x = -span / 2 + i * (W + gap) + W / 2
     const zone = ix.zones.find((z) => z.towerId === t.id) ?? ix.zones.find((z) => z.name === t.name)
     const byFloor = new Map(ix.units.filter((u) => u.zoneId === zone?.id).map((u) => [u.floor ?? 0, u]))
-    batch.box('solid', pal.plaster, W + 0.7, podium, D + 0.7, x, 0, 0)
+    batch.box('solid', pal.trim, W + 0.72, podium, D + 0.72, x, 0, 0)
     const tag = label(t.name, pal.ink, 2.4)
-    tag.position.set(x - W / 2 + 0.45, podium + 0.01, D / 2 + 0.3)
+    tag.position.set(x - W / 2 + 0.45, podium + 0.015, D / 2 + 0.3)
     group.add(tag)
 
     let structural = 0
@@ -425,11 +457,11 @@ function buildTowers(ix: BuildIndex, project: Project, look: Look): UnitScene {
         if (attention) {
           batch.box('solid', tint(id, st?.attention && hex ? hex : pal.clay), W, FLOOR_H - 0.02, D, x, y, 0)
         } else if (passed(u, S.doors) || passed(u, S.paint)) {
-          batch.box('glass', tint(id, pal.glass), W - 0.1, FLOOR_H * 0.74, D - 0.1, x, y, 0)
-          batch.box('solid', tint(id, passed(u, S.hand) ? pal.paint : pal.plaster), W, FLOOR_H * 0.26, D, x, y + FLOOR_H * 0.74, 0)
+          batch.box('glass', tint(id, pal.glass), W - 0.08, FLOOR_H * 0.72, D - 0.08, x, y, 0)
+          batch.box('solid', tint(id, passed(u, S.hand) ? pal.paint : pal.plaster), W + 0.02, FLOOR_H * 0.28, D + 0.02, x, y + FLOOR_H * 0.72, 0)
         } else if (passed(u, S.block)) {
-          batch.box('solid', tint(id, pal.block), W - 0.06, FLOOR_H - 0.04, D - 0.06, x, y, 0)
-          batch.box('solid', tint(id, pal.concrete), W, 0.04, D, x, y + FLOOR_H - 0.04, 0)
+          batch.box('solid', tint(id, pal.block), W - 0.06, FLOOR_H - 0.045, D - 0.06, x, y, 0)
+          batch.box('solid', tint(id, pal.trim), W + 0.02, 0.045, D + 0.02, x, y + FLOOR_H - 0.045, 0)
         } else {
           for (const px of [-0.5, -0.17, 0.17, 0.5]) for (const pz of [-0.5, 0, 0.5]) batch.box('solid', tint(id, pal.concrete), 0.07, FLOOR_H - 0.04, 0.07, x + px * (W - 0.08), y, pz * (D - 0.08))
           batch.box('solid', tint(id, pal.concrete), W, 0.04, D, x, y + FLOOR_H - 0.04, 0)
@@ -473,11 +505,11 @@ function buildTowers(ix: BuildIndex, project: Project, look: Look): UnitScene {
     const n = Math.floor(halfW * 1.4)
     for (let k = 0; k < n; k++) batch.tree(-halfW + 0.6 + (k * (halfW * 2 - 1.2)) / Math.max(1, n - 1), z, 1.3 + ((k * 37) % 5) * 0.1, pal)
   }
-  batch.box('solid', pal.road, halfW * 2 - 0.6, 0.012, 0.7, 0, 0, D / 2 + 1.05)
+  batch.box('road', 0xffffff, halfW * 2 - 0.6, 0.014, 0.72, 0, 0, D / 2 + 1.05)
 
-  batch.build(group)
+  const builtBatch = batch.build(group, look.dark)
   roundedBoard(group, halfW, halfD, pal.board)
-  return { group, hits: [hitMesh(hits)], bounds, halfW, halfD, kind: 'towers' }
+  return { group, hits: [hitMesh(hits)], bounds, halfW, halfD, kind: 'towers', ...builtBatch }
 }
 
 export function buildUnitScene(ix: BuildIndex, project: Project, look: Look): UnitScene {

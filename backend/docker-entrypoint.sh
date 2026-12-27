@@ -9,7 +9,7 @@ echo "[orbit-backend] Applying D1 local migrations (${DB_ID})..."
 npx cf d1 migrations apply "${DB_ID}" --local --dir ./migrations
 
 if [ -f "/app/seeds/001_seed_data.sql" ]; then
-  echo "[orbit-backend] Loading production seed SQL into local D1..."
+  echo "[orbit-backend] Ensuring production seed SQL is loaded into local D1..."
   npx tsx scripts/apply-seed.ts
 fi
 

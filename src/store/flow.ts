@@ -1,6 +1,7 @@
 import { nowISO, todayIST } from '@/data/clock'
 import type { BOQItem, DB, Headcount, HeadcountTeam, ID, MaterialUse, Unit } from '@/types'
 import { fmtQty } from './stores'
+import { syncMutation } from '@/services/backendSync'
 
 /**
  * Material after it leaves the store: at each unit it goes into the work, into rework,
@@ -132,22 +133,69 @@ export function recordUse(db: DB, actor: ID, input: UseInput) {
     input.moved && `${fmtQty(input.moved, item.unit)} moved to ${db.units.find((u) => u.id === input.movedToUnitId)?.name}`,
   ].filter(Boolean)
   log(db, input.projectId, actor, `accounted for ${item.name} at ${unit.name}: ${parts.join(', ')} (${use.code})`)
+  void syncMutation('POST', '/v1/stores/material-uses', {
+    projectId: input.projectId, itemId: item.id, unitId: unit.id, stageId: input.stageId ?? null,
+    used: input.used, rework: input.rework, wasted: input.wasted, returned: input.returned,
+    moved: input.moved, movedToUnitId: input.movedToUnitId ?? null, reworkInspectionId: input.reworkInspectionId ?? null,
+    note: input.note ?? null,
+  }, 'material_use.create', { id: use.id, code: use.code, ...input })
   return use.code
+}
+
+/* ── Site / Warehouse: create extra-material return from a task, issue, or unit ── */
+
+export function createReturn(
+  db: DB,
+  actor: ID,
+  input: { projectId: ID; itemId: ID; qty: number; unitId?: ID; linkedTaskId?: ID; linkedIssueId?: ID; engineerId?: ID; reason?: string },
+) {
+  const item = db.boq.find((b) => b.id === input.itemId)
+  if (!item || input.qty <= 0) return
+  const ret = {
+    id: nextId(db, 'ret'),
+    code: code(db, 'RET', 'RET'),
+    projectId: input.projectId,
+    itemId: item.id,
+    unitId: input.unitId,
+    linkedTaskId: input.linkedTaskId,
+    linkedIssueId: input.linkedIssueId,
+    engineerId: input.engineerId ?? actor,
+    qty: input.qty,
+    reason: input.reason?.trim() || 'Extra site material returned to warehouse',
+    status: 'pending' as const,
+    at: nowISO(),
+  }
+  db.materialReturns.unshift(ret)
+  const unit = db.units.find((u) => u.id === input.unitId)
+  db.users
+    .filter((u) => u.role === 'stores' && u.projectIds.includes(input.projectId))
+    .forEach((s) => ping(db, actor, s.id, 'Extra material returning', `${ret.code}: ${fmtQty(ret.qty, item.unit)} of ${item.name}${unit ? ` from ${unit.name}` : ''}`, input.projectId))
+  log(db, input.projectId, actor, `logged return ${ret.code} of ${fmtQty(ret.qty, item.unit)} of ${item.name} back to warehouse`)
+  void syncMutation('POST', '/v1/stores/returns', {
+    projectId: input.projectId, itemId: item.id, qty: input.qty, unitId: input.unitId ?? null,
+    linkedTaskId: input.linkedTaskId ?? null, linkedIssueId: input.linkedIssueId ?? null,
+    engineerId: ret.engineerId, reason: ret.reason,
+  }, 'material_return.create', { id: ret.id, code: ret.code, ...input })
+  return ret.code
 }
 
 /* ── Store: take leftovers back ── */
 
-export function receiveReturn(db: DB, actor: ID, returnId: ID, qty: number) {
+export function receiveReturn(db: DB, actor: ID, returnId: ID, qty: number, conditionNote?: string) {
   const r = db.materialReturns.find((x) => x.id === returnId)
   const item = r && db.boq.find((b) => b.id === r.itemId)
   if (!r || !item || r.status !== 'pending' || qty < 0) return
   r.status = 'received'
   r.receivedQty = Math.min(qty, r.qty)
+  r.conditionNote = conditionNote?.trim() || r.conditionNote
   r.receivedById = actor
   r.receivedAt = nowISO()
   const short = r.qty - r.receivedQty
   ping(db, actor, r.engineerId, short > EPS(item.unit) ? 'Return checked in, short' : 'Return checked in', `${r.code}: ${fmtQty(r.receivedQty, item.unit)} of ${item.name}${short > EPS(item.unit) ? `, ${fmtQty(short, item.unit)} less than sent` : ''}`, r.projectId)
   log(db, r.projectId, actor, `took back ${fmtQty(r.receivedQty, item.unit)} of ${item.name} (${r.code})`)
+  void syncMutation('PATCH', `/v1/stores/returns/${encodeURIComponent(returnId)}/receive`, {
+    receivedQty: r.receivedQty, conditionNote: r.conditionNote ?? null,
+  }, 'material_return.receive', { id: returnId, receivedQty: r.receivedQty, conditionNote: r.conditionNote })
   return r.code
 }
 
@@ -254,5 +302,6 @@ export function saveHeadcount(db: DB, actor: ID, input: { projectId: ID; date?: 
   }
   const total = headcountTotal({ contractors })
   log(db, input.projectId, actor, `${existing ? 'changed' : 'took'} the headcount: ${total} workers from ${contractors.length} ${contractors.length === 1 ? 'contractor' : 'contractors'}`)
+  void syncMutation('POST', '/v1/build/headcounts', { projectId: input.projectId, date, contractors, note: input.note ?? null }, 'headcount.save', { projectId: input.projectId, date, contractors, note: input.note })
   return total
 }

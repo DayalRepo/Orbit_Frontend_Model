@@ -3,8 +3,23 @@ name: Build iOS (Simulator & IPA)
 on:
   push:
     branches: [main]
+    paths:
+      - 'src/**'
+      - 'public/**'
+      - 'ios/**'
+      - 'capacitor.config.ts'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/ios.yml'
     tags: ['v*']
   workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   ios:
@@ -22,15 +37,21 @@ jobs:
           node-version: '24'
           cache: 'npm'
 
-      - name: Check Xcode version
+      - name: Check Xcode version & validate iOS manifests
         run: |
           xcode-select -p
           xcodebuild -version
+          plutil -lint ios/App/App/Info.plist
+          plutil -lint ios/App/App/PrivacyInfo.xcprivacy
+          plutil -lint ios/App/App/App.entitlements
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Typecheck, test & build web bundle
+      - name: Typecheck, test & build production web bundle
+        env:
+          VITE_DATA_MODE: api
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://orbit-api.orbit-hallmark-prod.workers.dev' }}
         run: |
           npx tsc -b
           npm test
@@ -139,7 +160,7 @@ jobs:
             "  <key>teamID</key><string>${APPLE_TEAM_ID}</string>" \
             '  <key>signingStyle</key><string>manual</string>' \
             '  <key>provisioningProfiles</key><dict>' \
-            "    <key>com.hallmark.orbit</key><string>${PROFILE_NAME}</string>" \
+            "    <key>com.orbit.app</key><string>${PROFILE_NAME}</string>" \
             '  </dict>' \
             '</dict></plist>' > build/ios/ExportOptions.plist
 
@@ -169,6 +190,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          fail_on_unmatched_files: false
           files: |
             build/ios/simulator/Orbit-iOS-Simulator.app.zip
             build/ios/Orbit-unsigned.ipa

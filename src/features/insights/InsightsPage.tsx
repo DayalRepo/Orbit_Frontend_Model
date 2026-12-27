@@ -9,23 +9,23 @@ import type { RecordRef, User } from '@/types'
 import { cn, fmtDate, inr, num } from '@/utils/format'
 import { executiveStats, type FlowKind, type PersonStats } from '@/utils/executive-stats'
 import { useScope } from '@/utils/scope'
+import { isRoleActive } from '@/config/roles'
 import './insights.css'
 
 type Stats = ReturnType<typeof executiveStats>
 type Pulse = Stats['projects'][number]
-type Group = 'all' | 'projects' | 'site' | 'quality' | 'purchase' | 'other'
+type Group = 'all' | 'projects' | 'site' | 'quality' | 'other'
 
 const GROUPS: { id: Group; label: string }[] = [
   { id: 'all', label: 'Everyone' }, { id: 'projects', label: 'Projects' },
-  { id: 'site', label: 'Site' }, { id: 'quality', label: 'Quality' },
-  { id: 'purchase', label: 'Purchase' }, { id: 'other', label: 'Other' },
+  { id: 'site', label: 'Site & Store' }, { id: 'quality', label: 'Quality & Safety' },
+  { id: 'other', label: 'Leadership' },
 ]
 
 function groupOf(user: User): Group {
-  if (user.role === 'project_manager' || user.role === 'package_manager') return 'projects'
-  if (user.role === 'site_engineer' || user.role === 'stores' || user.role === 'survey') return 'site'
-  if (user.role === 'qc') return 'quality'
-  if (user.role === 'procurement' || user.role === 'commercial') return 'purchase'
+  if (user.role === 'project_manager' || user.role === 'project_lead') return 'projects'
+  if (user.role === 'site_engineer' || user.role === 'stores') return 'site'
+  if (user.role === 'qc' || user.role === 'safety') return 'quality'
   return 'other'
 }
 
@@ -163,7 +163,8 @@ function People({ stats }: { stats: Stats }) {
   const [showAll, setShowAll] = useState(false)
   const [order, setOrder] = useState<'attention' | 'activity'>('attention')
   const [selectedId, select] = useState<string>()
-  const people = stats.people.filter((p) => (group === 'all' || groupOf(p.user) === group) && `${p.user.name} ${p.user.title}`.toLowerCase().includes(search.trim().toLowerCase())).sort((a, b) => order === 'attention' ? b.late - a.late || b.moved - a.moved : b.moved - a.moved || b.late - a.late)
+  const activePeople = stats.people.filter((p) => isRoleActive(p.user.role))
+  const people = activePeople.filter((p) => (group === 'all' || groupOf(p.user) === group) && `${p.user.name} ${p.user.title}`.toLowerCase().includes(search.trim().toLowerCase())).sort((a, b) => order === 'attention' ? b.late - a.late || b.moved - a.moved : b.moved - a.moved || b.late - a.late)
   const visible = showAll || group !== 'all' || search ? people : people.slice(0, 9)
   const active = people.find((p) => p.user.id === selectedId) ?? people[0]
   const maxByRole = (p: PersonStats) => Math.max(1, ...stats.people.filter((x) => x.user.role === p.user.role).map((x) => x.moved))

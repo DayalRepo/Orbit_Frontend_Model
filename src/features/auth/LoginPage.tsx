@@ -7,6 +7,11 @@ import { SEED_DEMO_OTP, useAuth } from '@/store/auth'
 import { useOrbit } from '@/store/useOrbitStore'
 import { toast } from '@/store/ui'
 import { hapticError, hapticSelection, hapticSuccess } from '@/platform/haptics'
+import { ACTIVE_SITE_ROLES, isRoleActive } from '@/config/roles'
+import { apiRequest } from '@/services/apiClient'
+import { env } from '@/services/env'
+import type { RoleKey, User } from '@/types'
+
 import { cn } from '@/utils/format'
 
 const COUNTRY_CODES = [
@@ -20,16 +25,33 @@ const COUNTRY_CODES = [
   { code: '+33', short: '+33 FR', label: 'France (+33)' },
 ]
 
-const ROLE_TEST_IDS = [
-  'u-arvind',
-  'u-vikram',
-  'u-mahesh',
-  'u-anitha',
-  'u-naresh',
-  'u-sneha',
-  'u-priya',
-  'u-meena',
-  'u-venkat',
+// Phase 1 active site-execution role accounts (see docs/ROLES_ROADMAP.md)
+const ACTIVE_TEST_IDS = [
+  'u-arvind',       // Executive Director
+  'u-project-lead', // Project Lead (All Projects)
+  'u-vikram',       // Project Manager
+  'u-naresh',       // Store In-charge
+  'u-mahesh',       // Site Engineer
+  'u-anitha',       // QA/QC Team
+  'u-meena',        // Safety Officer
+]
+
+interface DemoAccountItem {
+  id: string
+  name: string
+  title: string
+  role: RoleKey
+  phoneE164: string
+}
+
+const FALLBACK_ACTIVE_ACCOUNTS: DemoAccountItem[] = [
+  { id: 'u-arvind', name: 'Arvind Rao', title: 'Executive Director', role: 'executive', phoneE164: '+919000000001' },
+  { id: 'u-project-lead', name: 'Suresh Varma', title: 'Project Lead · All Projects', role: 'project_lead', phoneE164: '+919000000050' },
+  { id: 'u-vikram', name: 'Vikram Goud', title: 'Project Manager · Palm Meadows', role: 'project_manager', phoneE164: '+919000000002' },
+  { id: 'u-naresh', name: 'Naresh Kumar', title: 'Store In-charge · Palm Meadows', role: 'stores', phoneE164: '+919000000005' },
+  { id: 'u-mahesh', name: 'Mahesh Chowdary', title: 'Site Engineer · Villas 101–180', role: 'site_engineer', phoneE164: '+919000000003' },
+  { id: 'u-anitha', name: 'Anitha Reddy', title: 'QA/QC Engineer · Palm Meadows', role: 'qc', phoneE164: '+919000000004' },
+  { id: 'u-meena', name: 'Meena Joshi', title: 'Safety Officer', role: 'safety', phoneE164: '+919000000008' },
 ]
 
 export function LoginPage() {
@@ -43,8 +65,33 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null)
   const [cooldown, setCooldown] = useState(0)
   const [showDirectory, setShowDirectory] = useState(false)
+  const [remoteDemos, setRemoteDemos] = useState<DemoAccountItem[] | null>(null)
 
   const otpRefs = useRef<Array<HTMLInputElement | null>>([])
+
+  useEffect(() => {
+    if (env.dataMode !== 'api' || !env.apiBaseUrl || import.meta.env.MODE === 'test') return
+    let alive = true
+    void apiRequest<{
+      enabled: boolean
+      accounts: Array<{ id: string; name: string; title: string; role: RoleKey; phone_e164: string }>
+    }>('/v1/auth/demo-accounts', { skipAuth: true })
+      .then((res) => {
+        if (!alive || !res.enabled || !Array.isArray(res.accounts)) return
+        const active = res.accounts
+          .filter((a) => isRoleActive(a.role))
+          .map((a) => ({ id: a.id, name: a.name, title: a.title, role: a.role, phoneE164: a.phone_e164 }))
+        const ordered = ACTIVE_TEST_IDS.map((id) => active.find((a) => a.id === id)).filter(
+          (a): a is DemoAccountItem => Boolean(a),
+        )
+        const extras = active.filter((a) => !ACTIVE_TEST_IDS.includes(a.id))
+        setRemoteDemos([...ordered, ...extras].slice(0, ACTIVE_SITE_ROLES.length + 2))
+      })
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+  }, [])
 
   useEffect(() => {
     if (cooldown <= 0) return
@@ -58,9 +105,19 @@ export function LoginPage() {
     }
   }, [pendingChallenge])
 
-  const roleUsers = ROLE_TEST_IDS.map((id) => users.find((u) => u.id === id)).filter(
-    (u): u is NonNullable<typeof u> => Boolean(u && u.isActive !== false),
-  )
+  const roleUsers: DemoAccountItem[] = (() => {
+    if (remoteDemos && remoteDemos.length) return remoteDemos
+    const fromStore = ACTIVE_TEST_IDS.map((id) => users.find((u) => u.id === id))
+      .filter((u): u is User => Boolean(u && u.isActive !== false && isRoleActive(u.role)))
+      .map((u) => ({
+        id: u.id,
+        name: u.name,
+        title: u.title,
+        role: u.role,
+        phoneE164: u.phoneE164 || u.phone || '',
+      }))
+    return fromStore.length ? fromStore : FALLBACK_ACTIVE_ACCOUNTS
+  })()
 
   async function handleSendOtp(fullOverride?: string) {
     setError(null)
@@ -140,7 +197,7 @@ export function LoginPage() {
           <OrbitLogo size={36} />
           <div className="min-w-0">
             <h1 className="text-title font-semibold leading-tight text-ink">Orbit</h1>
-            <p className="text-meta text-ink-2">Hallmark Residences · Site Execution</p>
+            <p className="text-meta text-ink-2">Construction Site Execution Platform</p>
           </div>
         </div>
 
@@ -235,7 +292,16 @@ export function LoginPage() {
               {showDirectory && (
                 <div className="mt-2 max-h-[240px] space-y-1 overflow-y-auto rounded-panel bg-canvas p-2">
                   {roleUsers.map((u) => {
-                    const phone = u.phoneE164 || u.phone || ''
+                    const phone = u.phoneE164
+                    const avatarUser: User = {
+                      id: u.id,
+                      name: u.name,
+                      initials: u.name.split(' ').map((p) => p[0]).slice(0, 2).join('').toUpperCase(),
+                      title: u.title,
+                      role: u.role,
+                      department: '',
+                      projectIds: [],
+                    }
                     return (
                       <button
                         key={u.id}
@@ -249,7 +315,7 @@ export function LoginPage() {
                         }}
                         className="flex w-full items-center gap-2.5 rounded-control px-2.5 py-2 text-left transition-colors hover:bg-surface"
                       >
-                        <Avatar user={u} size="md" />
+                        <Avatar user={avatarUser} size="md" />
                         <div className="min-w-0 flex-1">
                           <p className="text-label font-medium leading-tight text-ink">{u.name}</p>
                           <p className="text-meta leading-tight text-ink-2">{u.title}</p>

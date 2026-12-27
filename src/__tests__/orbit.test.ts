@@ -4,7 +4,13 @@ import { getPlatformIconSpec } from '@/components/ui/Icon'
 import { AVATAR_PX } from '@/components/ui/display'
 import { handleHardwareBack, registerBackHandler } from '@/platform/backButton'
 import { createSeed } from '@/data/seed'
+import { createEmptyDB } from '@/data/empty'
+import { ACTIVE_SITE_ROLES, DEFERRED_ROLES, isRoleActive } from '@/config/roles'
 import { buildScope } from '@/utils/scope'
+import { can } from '@/utils/permissions'
+import { createReturn, receiveReturn } from '@/store/flow'
+import { createSafetyRecord, updateSafetyRecord, deleteSafetyRecord } from '@/store/safety'
+import { reassignInspection } from '@/store/build'
 import { enqueueMutation, flushMutations, getPendingMutations } from '@/services/syncQueue'
 import { useOrbit } from '@/store/useOrbitStore'
 import { normalizePhoneE164, SEED_DEMO_OTP, useAuth } from '@/store/auth'
@@ -13,7 +19,7 @@ describe('Orbit platform, auth, workflows & production readiness', () => {
   beforeEach(() => {
     window.localStorage.clear()
     document.documentElement.className = ''
-    useOrbit.getState().resetStore()
+    useOrbit.setState({ db: createSeed(), hydrated: true, persona: 'executive', activeUserId: null })
     useAuth.setState({ isAuthenticated: false, userId: null, phoneE164: null, pendingChallenge: null })
   })
 
@@ -216,5 +222,83 @@ describe('Orbit platform, auth, workflows & production readiness', () => {
     expect(pending.length).toBeGreaterThanOrEqual(1)
     const result = await flushMutations()
     expect(result.flushed).toBe(0)
+  })
+
+  it('enforces zero local seed in createEmptyDB, Phase 1 active roles, project_lead all-projects scope, and warehouse extra-material returns', async () => {
+    // 1. Production empty DB has zero local/demo rows until Cloudflare D1 hydrates
+    const empty = createEmptyDB()
+    expect(empty.users.length).toBe(0)
+    expect(empty.projects.length).toBe(0)
+    expect(empty.boq.length).toBe(0)
+    expect(empty.company.name).toBe('Orbit')
+
+    // 2. Phase 1 active site roles vs deferred roles
+    expect(ACTIVE_SITE_ROLES).toEqual(['executive', 'project_lead', 'project_manager', 'qc', 'safety', 'site_engineer', 'stores'])
+    for (const r of ACTIVE_SITE_ROLES) expect(isRoleActive(r)).toBe(true)
+    for (const r of DEFERRED_ROLES) expect(isRoleActive(r)).toBe(false)
+
+    // Deferred role login is blocked
+    const db = createSeed()
+    const deferredUser = db.users.find((u) => !isRoleActive(u.role) && (u.phoneE164 || u.phone))!
+    expect(deferredUser).toBeDefined()
+    const deferredReq = await useAuth.getState().requestOtp(deferredUser.phoneE164 || deferredUser.phone!)
+    expect(deferredReq.ok).toBe(false)
+
+    // 3. Project Lead has all-projects read + operational oversight
+    const lead = db.users.find((u) => u.role === 'project_lead')!
+    expect(lead).toBeDefined()
+    const leadScope = buildScope(db, lead, 'all')
+    expect(leadScope.allowed.projects.length).toBe(db.projects.length)
+    expect(leadScope.canSeeFinance).toBe(true)
+    expect(can(lead, 'task.create')).toBe(true)
+    expect(can(lead, 'pass.create')).toBe(true)
+    expect(can(lead, 'ncr.create')).toBe(true)
+    expect(can(lead, 'stores.order')).toBe(true)
+
+    // 4. Store extra-material return from a task/issue + check-in with condition note
+    const item = db.boq.find((b) => b.projectId === 'p-meadows')!
+    const retCode = createReturn(db, 'u-naresh', {
+      projectId: 'p-meadows',
+      itemId: item.id,
+      qty: 12,
+      unitId: 'un-118',
+      linkedTaskId: 't-1',
+      reason: 'Unused bags returned after slab pour',
+    })
+    expect(retCode).toBeTruthy()
+    const created = db.materialReturns.find((r) => r.code === retCode)!
+    expect(created.status).toBe('pending')
+    expect(created.linkedTaskId).toBe('t-1')
+
+    receiveReturn(db, 'u-naresh', created.id, 12, 'Dry and intact, restacked in Bay A')
+    expect(created.status).toBe('received')
+    expect(created.receivedQty).toBe(12)
+    expect(created.conditionNote).toBe('Dry and intact, restacked in Bay A')
+
+    // 5. Safety Officer inspection/PTW lifecycle + QC Manager reassignment
+    const safetyRec = createSafetyRecord(db, 'u-meena', {
+      projectId: 'p-meadows',
+      kind: 'ptw',
+      title: 'Scaffold Height Permit — Villa 124',
+      location: 'Road 7, Villa 124',
+      severity: 'high',
+      permitType: 'Working at Height',
+      permitValidUntil: '2026-12-31',
+      raiseHazardIssue: true,
+    })
+    expect(safetyRec.code.startsWith('PTW-')).toBe(true)
+    expect(safetyRec.status).toBe('active')
+    expect(safetyRec.linkedIssueId).toBeTruthy()
+    updateSafetyRecord(db, 'u-meena', safetyRec.id, { status: 'closed' })
+    expect(db.safetyInspections?.find((s) => s.id === safetyRec.id)?.status).toBe('closed')
+    deleteSafetyRecord(db, 'u-meena', safetyRec.id)
+    expect(db.safetyInspections?.some((s) => s.id === safetyRec.id)).toBe(false)
+
+    const waitingInsp = db.inspections.find((i) => i.projectId === 'p-meadows' && i.status === 'requested')
+    if (waitingInsp) {
+      const nextInspector = waitingInsp.inspectorId === 'u-anitha' ? 'u-rajesh' : 'u-anitha'
+      reassignInspection(db, 'u-anitha', waitingInsp.id, nextInspector)
+      expect(waitingInsp.inspectorId).toBe(nextInspector)
+    }
   })
 })

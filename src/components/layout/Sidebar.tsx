@@ -8,7 +8,8 @@ import { ArchMark, OrbitLogo } from '@/components/ui/ArchMark'
 import { Avatar } from '@/components/ui/display'
 import { OrbitMark } from '@/components/ui/orbit'
 import { useRecord } from '@/components/records/useRecord'
-import { PERSONA_LABEL } from '@/data/users'
+import { ROLE_LABELS } from '@/config/roles'
+import { dismissTransientOverlays } from './AppShell'
 import { PROJECT_STATUS } from '@/features/projects/status'
 import { activeSection, projectSections } from '@/features/projects/sections'
 import { useOrbit } from '@/store/useOrbitStore'
@@ -208,7 +209,6 @@ function describe(e: RecentEntry, scope: Scope): { icon: LucideIcon; title: stri
 /* ── The sidebar ──────────────────────────────────────────────────── */
 
 function Account({ rail }: { rail?: boolean }) {
-  const persona = useOrbit((s) => s.persona)
   const { user } = useScope()
   return (
     <AccountMenu
@@ -225,7 +225,7 @@ function Account({ rail }: { rail?: boolean }) {
             <>
               <span className="min-w-0 flex-1">
                 <span className="block truncate text-label font-medium">{user.name}</span>
-                <span className="block truncate text-meta text-ink-2">{PERSONA_LABEL[persona]}</span>
+                <span className="block truncate text-meta text-ink-2">{ROLE_LABELS[user.role] ?? user.title}</span>
               </span>
               <ChevronsUpDown size={13} className="shrink-0 text-ink-3" />
             </>
@@ -299,7 +299,7 @@ function StoreViews({ site, scope }: { site: Project; scope: Scope }) {
 function NavRow({ item, active }: { item: NavItem; active: boolean }) {
   const Icon = item.icon
   return (
-    <Link to={item.to} data-tour={navTour(item.to)} title={`${item.label}  G then ${item.key}`} aria-current={active ? 'page' : undefined} className={cn(rowBase, active ? rowActive : rowIdle)}>
+    <Link to={item.to} onClick={dismissTransientOverlays} data-tour={navTour(item.to)} title={`${item.label}  G then ${item.key}`} aria-current={active ? 'page' : undefined} className={cn(rowBase, active ? rowActive : rowIdle)}>
       <Icon size={16} strokeWidth={1.75} className="shrink-0" />
       <span className="flex-1">{item.label}</span>
       <Count n={item.count} strong={item.strong} />

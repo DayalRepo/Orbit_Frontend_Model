@@ -68,15 +68,19 @@ export function TaskForm({ prefill, onClose, onDone }: FormProps) {
 }
 
 const CATEGORIES: IssueCategory[] = ['Safety', 'Quality', 'Contractor', 'Design', 'Material', 'Money', 'Delay']
+const DELAY_CAUSES: NonNullable<import('@/types').Issue['delayCause']>[] = ['Material', 'Labour', 'Weather', 'Design', 'Equipment', 'Approval', 'Contractor']
 const AREAS = ['Basement', 'Podium', 'Floor 10', 'Floor 11', 'Floor 12', 'Floor 13', 'Façade', 'External']
 
 export function IssueForm({ prefill, onClose, onDone }: FormProps) {
-  const { user, allowed } = useScope()
+  const { user, allowed, db } = useScope()
   const createIssue = useOrbit((s) => s.createIssue)
   const pf = useProjectFields(prefill)
   const initialText = [(prefill.title as string) ?? '', (prefill.description as string) ?? ''].filter(Boolean).join('\n')
   const [text, setText] = useState(initialText)
   const [category, setCategory] = useState<IssueCategory>((prefill.category as IssueCategory) ?? 'Quality')
+  const [delayCause, setDelayCause] = useState<NonNullable<import('@/types').Issue['delayCause']>>('Material')
+  const [delayDays, setDelayDays] = useState<number>(2)
+  const [unitId, setUnitId] = useState<ID>((prefill.unitId as ID) ?? '')
   const prefillLoc = (prefill.location as string) ?? ''
   const [area, setArea] = useState(AREAS.includes(prefillLoc) ? prefillLoc : prefillLoc ? '' : 'Floor 12')
   const [priority, setPriority] = useState<Priority>((prefill.priority as Priority) ?? 'medium')
@@ -85,6 +89,7 @@ export function IssueForm({ prefill, onClose, onDone }: FormProps) {
   const [photos, setPhotos] = useState<Photo[]>([])
   const [errors, setErrors] = useState<Errors<'text' | 'owner'>>({})
   const source = prefill.source as MessageSource | undefined
+  const projectUnits = db.units.filter((u) => u.projectId === pf.projectId).slice(0, 120)
 
   const submit = () => {
     const e: typeof errors = {}
@@ -94,13 +99,15 @@ export function IssueForm({ prefill, onClose, onDone }: FormProps) {
     if (Object.keys(e).length) return
     const { title, description } = splitText(text)
     const tower = allowed.projects.find((p) => p.id === pf.projectId)?.towers.find((t) => t.id === pf.towerId)
-    const location = [tower?.name, area || prefillLoc].filter(Boolean).join(', ') || tower?.name || 'Site'
+    const unit = projectUnits.find((u) => u.id === unitId)
+    const location = [unit?.name, tower?.name, area || prefillLoc].filter(Boolean).join(', ') || tower?.name || 'Site'
     const i = createIssue({
       title, category, description, projectId: pf.projectId, towerId: pf.towerId, workPackageId: pf.workPackageId,
+      unitId: unitId || undefined,
       location, priority, ownerId, due, attachments: photos, source,
       isDelayIssue: category === 'Delay',
-      delayCause: category === 'Delay' ? 'Material' : undefined,
-      delayDays: category === 'Delay' ? 1 : 0,
+      delayCause: category === 'Delay' ? delayCause : undefined,
+      delayDays: category === 'Delay' ? Math.max(1, delayDays) : 0,
     })
     onDone(`${i.code} reported`, { kind: 'issue', id: i.id })
   }
@@ -116,6 +123,46 @@ export function IssueForm({ prefill, onClose, onDone }: FormProps) {
       <Field label="What kind?">
         {() => <ChoiceGroup value={category} onChange={setCategory} options={CATEGORIES.map((c) => ({ value: c, label: c }))} />}
       </Field>
+      {category === 'Delay' && (
+        <div className="grid gap-3 rounded-panel bg-canvas p-3 sm:grid-cols-2">
+          <label className="block">
+            <span className="text-label font-medium text-ink">Delay cause</span>
+            <select
+              value={delayCause}
+              onChange={(e) => setDelayCause(e.target.value as NonNullable<import('@/types').Issue['delayCause']>)}
+              className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-2.5 text-label max-md:h-12"
+            >
+              {DELAY_CAUSES.map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </label>
+          <label className="block">
+            <span className="text-label font-medium text-ink">Estimated delay (days)</span>
+            <input
+              type="number"
+              min={1}
+              max={180}
+              value={delayDays}
+              onChange={(e) => setDelayDays(Math.max(1, Number(e.target.value) || 1))}
+              className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 font-code text-label max-md:h-12"
+            />
+          </label>
+        </div>
+      )}
+      {projectUnits.length > 0 && (
+        <Field label="Villa / Unit (optional)">
+          {(id) => (
+            <select
+              id={id}
+              value={unitId}
+              onChange={(e) => setUnitId(e.target.value)}
+              className="h-10 w-full rounded-control border border-line-strong bg-surface px-2.5 text-label max-md:h-12"
+            >
+              <option value="">General site area</option>
+              {projectUnits.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+            </select>
+          )}
+        </Field>
+      )}
       <Field label="Where is this?">
         {() => <ChoiceGroup value={area} onChange={setArea} allowEmpty options={AREAS.map((a) => ({ value: a, label: a === 'Façade' ? 'Outer wall' : a }))} />}
       </Field>

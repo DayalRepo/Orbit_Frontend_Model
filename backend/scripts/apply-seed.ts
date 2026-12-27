@@ -9,6 +9,7 @@ const backendRoot = path.resolve(__dirname, '..')
 const seedFile = path.join(backendRoot, 'seeds', '001_seed_data.sql')
 const dbId = process.env.D1_DATABASE_ID || '11111111-1111-4111-8111-111111111111'
 const isRemote = process.argv.includes('--remote')
+const isForce = process.argv.includes('--force')
 
 if (!fs.existsSync(seedFile)) {
   throw new Error(`Seed file not found: ${seedFile}. Run "npm run seed:generate" first.`)
@@ -42,10 +43,15 @@ if (!isRemote) {
   const stateDir = path.join(backendRoot, '.cloudflare', 'state')
   const sqliteFile = findLocalD1Sqlite(stateDir)
   if (!sqliteFile) {
-    throw new Error('Local D1 SQLite file not found. Run "cf d1 migrations apply <id> --local" first.')
+    throw new Error('Local D1 SQLite file not found. Run "cf d1 migrations apply <id> --local --dir ./migrations" first.')
   }
   const db = new DatabaseSync(sqliteFile)
   try {
+    const existing = db.prepare(`SELECT COUNT(*) AS cnt FROM companies`).get() as { cnt: number } | undefined
+    if (existing && existing.cnt > 0 && !isForce) {
+      console.log(`Local D1 SQLite (${path.basename(sqliteFile)}) already seeded — skipping (pass --force to re-seed).`)
+      process.exit(0)
+    }
     db.exec(rawSql)
     console.log(`Seeded local D1 SQLite (${path.basename(sqliteFile)}) successfully.`)
   } finally {
@@ -57,7 +63,7 @@ if (!isRemote) {
     .map((l) => l.trim())
     .filter((l) => l.length > 0 && !l.startsWith('--') && !l.startsWith('PRAGMA '))
   const cfEntry = path.join(backendRoot, 'node_modules', 'cf', 'bin', 'cf')
-  const BATCH_SIZE = 40
+  const BATCH_SIZE = 35
   let applied = 0
   for (let i = 0; i < statements.length; i += BATCH_SIZE) {
     const chunk = statements.slice(i, i + BATCH_SIZE).join('\n')

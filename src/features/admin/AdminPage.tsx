@@ -9,23 +9,20 @@ import { normalizePhoneE164 } from '@/store/auth'
 import { toast } from '@/store/ui'
 import type { OrgType, Organisation, RoleKey, User } from '@/types'
 
+// Phase 1 active site-execution roles only (remaining roles deferred per docs/ROLES_ROADMAP.md)
 const ROLE_OPTIONS: { value: RoleKey; label: string }[] = [
-  { value: 'executive', label: 'Executive' },
+  { value: 'executive', label: 'Executive Director' },
+  { value: 'project_lead', label: 'Project Lead (All Projects)' },
   { value: 'project_manager', label: 'Project Manager' },
-  { value: 'site_engineer', label: 'Site Engineer' },
-  { value: 'qc', label: 'QC Engineer' },
-  { value: 'stores', label: 'Stores In-charge' },
-  { value: 'procurement', label: 'Purchase / Procurement' },
-  { value: 'commercial', label: 'Commercial / Billing' },
-  { value: 'package_manager', label: 'Package Manager' },
+  { value: 'qc', label: 'QA/QC Team' },
   { value: 'safety', label: 'Safety Officer' },
-  { value: 'survey', label: 'Surveyor' },
-  { value: 'contractor', label: 'Contractor' },
-  { value: 'consultant', label: 'Consultant' },
+  { value: 'site_engineer', label: 'Site Engineer' },
+  { value: 'stores', label: 'Store In-charge' },
 ]
 
 export function AdminPage() {
   const scope = useScope()
+  const companyName = useOrbit((s) => s.db.company?.name || 'Internal Organization')
   const users = useOrbit((s) => s.db.users)
   const orgs = useOrbit((s) => s.db.orgs)
   const projects = useOrbit((s) => s.db.projects)
@@ -115,7 +112,7 @@ export function AdminPage() {
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder={tab === 'users' ? 'Search name, role, phone…' : 'Search organization…'}
-            className="h-9 w-full rounded-control border border-line-strong bg-surface pl-8 pr-3 text-label text-ink placeholder:text-ink-3 focus:border-tint focus:outline-none"
+            className="h-9 w-full rounded-control border border-line-strong bg-surface pl-8 pr-3 text-label text-ink placeholder:text-ink-3 focus:border-tint focus:outline-none max-md:h-12"
           />
         </div>
       </div>
@@ -192,6 +189,7 @@ export function AdminPage() {
       {editUser && (
         <UserFormSheet
           initial={editUser === 'new' ? undefined : editUser}
+          companyName={companyName}
           projects={projects}
           orgs={orgs}
           onClose={() => setEditUser(null)}
@@ -280,12 +278,14 @@ export function AdminPage() {
 
 function UserFormSheet({
   initial,
+  companyName,
   projects,
   orgs,
   onClose,
   onSave,
 }: {
   initial?: User
+  companyName: string
   projects: { id: string; name: string }[]
   orgs: Organisation[]
   onClose: () => void
@@ -356,7 +356,7 @@ function UserFormSheet({
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. Kiran Varma"
-              className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body"
+              className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body max-md:h-12"
             />
           </label>
           <label className="block">
@@ -366,7 +366,7 @@ function UserFormSheet({
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
               placeholder="+919848012345"
-              className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 font-code text-body"
+              className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 font-code text-body max-md:h-12"
             />
           </label>
         </div>
@@ -377,7 +377,7 @@ function UserFormSheet({
             <select
               value={role}
               onChange={(e) => setRole(e.target.value as RoleKey)}
-              className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-label"
+              className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-label max-md:h-12"
             >
               {ROLE_OPTIONS.map((r) => (
                 <option key={r.value} value={r.value}>
@@ -392,7 +392,7 @@ function UserFormSheet({
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               placeholder="e.g. Senior Site Engineer"
-              className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body"
+              className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body max-md:h-12"
             />
           </label>
         </div>
@@ -403,7 +403,7 @@ function UserFormSheet({
             <input
               value={department}
               onChange={(e) => setDepartment(e.target.value)}
-              className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body"
+              className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body max-md:h-12"
             />
           </label>
           <label className="block">
@@ -411,9 +411,9 @@ function UserFormSheet({
             <select
               value={orgId}
               onChange={(e) => setOrgId(e.target.value)}
-              className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-label"
+              className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-label max-md:h-12"
             >
-              <option value="">Internal (Hallmark Residences)</option>
+              <option value="">Internal ({companyName})</option>
               {orgs.map((o) => (
                 <option key={o.id} value={o.id}>
                   {o.name} ({o.type})
@@ -554,7 +554,7 @@ function OrgFormSheet({
             <input
               value={contactName}
               onChange={(e) => setContactName(e.target.value)}
-              className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body"
+              className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body max-md:h-12"
             />
           </label>
           <label className="block">
@@ -563,7 +563,7 @@ function OrgFormSheet({
               type="tel"
               value={phone}
               onChange={(e) => setPhone(e.target.value)}
-              className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 font-code text-body"
+              className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 font-code text-body max-md:h-12"
             />
           </label>
         </div>

@@ -54,6 +54,7 @@ export function ChatThread({ convo, scope }: { convo: Conversation; scope: Scope
   const sendMessage = useOrbit((s) => s.sendMessage)
   const editMessage = useOrbit((s) => s.editMessage)
   const deleteMessage = useOrbit((s) => s.deleteMessage)
+  const reconcileMessageId = useOrbit((s) => s.reconcileMessageId)
   const markRead = useOrbit((s) => s.markConversationRead)
 
   const [draft, setDraft] = useState('')
@@ -132,6 +133,15 @@ export function ChatThread({ convo, scope }: { convo: Conversation; scope: Scope
     if (fileRef.current) fileRef.current.value = ''
   }
 
+  const mentionMatch = draft.match(/(?:^|\s)@([^\s@]{0,24})$/)
+  const mentionSuggestions = useMemo(() => {
+    if (!mentionMatch) return []
+    const q = mentionMatch[1].toLowerCase()
+    return db.users
+      .filter((u) => convo.memberIds.includes(u.id) && u.id !== user.id && u.name.toLowerCase().includes(q))
+      .slice(0, 5)
+  }, [mentionMatch, db.users, convo.memberIds, user.id])
+
   async function handleCamera() {
     if (!isNativePlatform()) {
       fileRef.current?.click()
@@ -139,9 +149,30 @@ export function ChatThread({ convo, scope }: { convo: Conversation; scope: Scope
     }
     const picked = await pickNativePhoto('camera')
     if (!picked) return
+    let uploadedId = `cam-${Date.now()}`
+    let thumbUrl = picked.thumb
+    if (env.dataMode === 'api' && env.apiBaseUrl && picked.thumb?.startsWith('data:')) {
+      try {
+        setUploading(true)
+        const blob = await fetch(picked.thumb).then((r) => r.blob())
+        const fd = new FormData()
+        fd.append('file', blob, picked.name || 'Site photo.jpg')
+        fd.append('entityKind', 'message')
+        fd.append('entityId', convo.id)
+        if (convo.projectId) fd.append('projectId', convo.projectId)
+        fd.append('title', picked.name || 'Site photo.jpg')
+        const res = await apiUploadMedia(fd)
+        uploadedId = res.id
+        thumbUrl = res.url.startsWith('http') ? res.url : `${env.apiBaseUrl}${res.url}`
+      } catch {
+        /* keep local data URL offline */
+      } finally {
+        setUploading(false)
+      }
+    }
     setPendingAtts((prev) => [
       ...prev,
-      { id: `cam-${Date.now()}`, name: picked.name || 'Site photo.jpg', size: picked.size || 240_000, thumb: picked.thumb },
+      { id: uploadedId, name: picked.name || 'Site photo.jpg', size: picked.size || 240_000, thumb: thumbUrl },
     ])
   }
 
@@ -159,19 +190,21 @@ export function ChatThread({ convo, scope }: { convo: Conversation; scope: Scope
       return
     }
 
-    sendMessage({
+    const localMsg = sendMessage({
       conversationId: convo.id,
       body: clean,
       replyToId: replyTo?.id,
       attachments: pendingAtts,
       links: pendingLinks,
     })
-    syncSendMessage({
+    void syncSendMessage({
       conversationId: convo.id,
       body: clean || 'Shared attachment',
       replyToId: replyTo?.id,
       attachments: pendingAtts,
       links: pendingLinks,
+    }).then((serverId) => {
+      if (serverId) reconcileMessageId(localMsg.id, serverId)
     })
     setDraft('')
     setReplyTo(null)
@@ -299,7 +332,7 @@ export function ChatThread({ convo, scope }: { convo: Conversation; scope: Scope
                       }}
                       className={cn(
                         'max-w-[85%] cursor-pointer rounded-[14px] px-3.5 py-2.5 text-left shadow-card transition-colors sm:max-w-[72%]',
-                        mine ? 'rounded-br-[4px] bg-tint text-on-tint' : 'rounded-bl-[4px] bg-surface text-ink',
+                        mine ? 'rounded-br-[4px] bg-[var(--color-bubble-out)] text-ink' : 'rounded-bl-[4px] bg-surface text-ink',
                         highlightMsgId === m.id && 'ring-2 ring-warn',
                       )}
                     >
@@ -313,10 +346,10 @@ export function ChatThread({ convo, scope }: { convo: Conversation; scope: Scope
                         <div
                           className={cn(
                             'mb-2 rounded-[8px] border-l-2 px-2.5 py-1.5 text-micro',
-                            mine ? 'border-white/60 bg-white/15 text-white/90' : 'border-tint bg-canvas text-ink-2',
+                            mine ? 'border-tint bg-surface/65 text-ink-2' : 'border-tint bg-canvas text-ink-2',
                           )}
                         >
-                          <p className="font-semibold">{repliedSender?.name ?? 'Message'}</p>
+                          <p className="font-semibold text-ink">{repliedSender?.name ?? 'Message'}</p>
                           <p className="line-clamp-2">{replied.body}</p>
                         </div>
                       )}
@@ -336,7 +369,7 @@ export function ChatThread({ convo, scope }: { convo: Conversation; scope: Scope
                                 key={att.id}
                                 className={cn(
                                   'flex items-center gap-2 rounded-[8px] px-2.5 py-2 text-meta',
-                                  mine ? 'bg-white/15 text-white' : 'bg-canvas text-ink',
+                                  mine ? 'bg-surface/75 text-ink' : 'bg-canvas text-ink',
                                 )}
                               >
                                 <FileText size={15} className="shrink-0" />
@@ -365,10 +398,7 @@ export function ChatThread({ convo, scope }: { convo: Conversation; scope: Scope
                                   e.stopPropagation()
                                   open(ref)
                                 }}
-                                className={cn(
-                                  'inline-flex max-w-full items-center gap-1.5 rounded-[8px] px-2.5 py-1 text-micro font-medium',
-                                  mine ? 'bg-white/20 text-white hover:bg-white/30' : 'bg-tint-soft text-tint hover:bg-tint-soft/80',
-                                )}
+                                className="inline-flex max-w-full items-center gap-1.5 rounded-[8px] bg-tint-soft px-2.5 py-1 text-micro font-medium text-tint hover:bg-tint-soft/80"
                               >
                                 <Link2 size={12} className="shrink-0" />
                                 <span className="truncate">{s.code} · {s.title}</span>
@@ -378,16 +408,11 @@ export function ChatThread({ convo, scope }: { convo: Conversation; scope: Scope
                         </div>
                       )}
 
-                      <div
-                        className={cn(
-                          'mt-1 flex items-center justify-end gap-1 text-[10px] tnum',
-                          mine ? 'text-white/75' : 'text-ink-3',
-                        )}
-                      >
+                      <div className="mt-1 flex items-center justify-end gap-1 text-[10px] tnum text-ink-2">
                         {m.editedAt && <span>edited</span>}
                         <span>{chatTime(m.at)}</span>
                         {mine &&
-                          (m.readBy.length > 1 ? <CheckCheck size={12} /> : <Check size={12} />)}
+                          (m.readBy.length > 1 ? <CheckCheck size={12} className="text-tint" /> : <Check size={12} />)}
                       </div>
                     </div>
                   </div>
@@ -450,6 +475,25 @@ export function ChatThread({ convo, scope }: { convo: Conversation; scope: Scope
                   </span>
                 )
               })}
+            </div>
+          )}
+
+          {mentionSuggestions.length > 0 && (
+            <div className="flex flex-wrap gap-1.5 rounded-control border border-line bg-canvas p-1.5">
+              {mentionSuggestions.map((member) => (
+                <button
+                  key={member.id}
+                  type="button"
+                  onClick={() => {
+                    setDraft((prev) => prev.replace(/@([^\s@]{0,24})$/, `@${member.name} `))
+                    inputRef.current?.focus()
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-full bg-surface px-2.5 py-1 text-meta font-medium text-ink shadow-card hover:bg-hover"
+                >
+                  <Avatar user={member} size={18} />
+                  <span>{member.name}</span>
+                </button>
+              ))}
             </div>
           )}
 

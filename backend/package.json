@@ -8,16 +8,16 @@
     "build": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
     "types": "cf workers types",
-    "lint": "eslint src scripts tests",
+    "lint": "tsc --noEmit",
     "test": "vitest run",
-    "db:migrate:local": "cf d1 migrations apply orbit-prod-db --local",
-    "db:migrate:remote": "cf d1 migrations apply orbit-prod-db --remote",
+    "db:migrate:local": "cf d1 migrations apply 11111111-1111-4111-8111-111111111111 --local --dir ./migrations",
+    "db:migrate:remote": "cf d1 migrations apply 26b00048-0585-4af9-b07d-6d3f2ddd0e36 --remote --dir ./migrations",
     "seed:generate": "tsx --tsconfig ../tsconfig.json scripts/generate-seed-sql.ts",
     "seed:apply:local": "tsx scripts/apply-seed.ts",
     "seed:apply:remote": "tsx scripts/apply-seed.ts --remote",
     "media:upload:local": "tsx scripts/upload-media.ts",
     "media:upload:remote": "tsx scripts/upload-media.ts --remote",
-    "test:docker": "DOCKER_API_URL=http://127.0.0.1:8787 vitest run tests/docker.integration.test.ts",
+    "test:docker": "vitest run tests/docker.integration.test.ts",
     "deploy": "cf deploy"
   },
   "dependencies": {
@@ -27,9 +27,10 @@
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250409.0",
     "@types/node": "^22.15.0",
-    "cf": "latest",
+    "cf": "^1.4.0",
     "tsx": "^4.19.3",
     "typescript": "^5.8.3",
-    "vitest": "^3.1.1"
+    "vitest": "^3.1.1",
+    "wrangler": "^4.14.0"
   }
 }

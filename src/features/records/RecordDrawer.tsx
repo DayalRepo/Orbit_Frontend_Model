@@ -7,14 +7,19 @@ import { Drawer, Sheet } from '@/components/ui/overlays'
 import { useRecord } from '@/components/records/useRecord'
 import { KIND_LABEL, summarise } from '@/utils/records'
 import { findIn, useScope } from '@/utils/scope'
-import { fmtDate } from '@/utils/format'
+import { fmtDate, inr } from '@/utils/format'
 import { can } from '@/utils/permissions'
 import { fmtQty } from '@/store/stores'
+import { useOrbit } from '@/store/useOrbitStore'
+import { toast } from '@/store/ui'
+import { AttachmentGallery } from '@/components/media/AttachmentGallery'
 import { InspectionSheet } from '@/features/build/InspectionSheet'
 import { openStoreForm } from '@/features/stores/ui'
 import { ApprovalDetail, IssueDetail, RFIDetail, TaskDetail } from './WorkDetails'
 import { DeliveryDetail, MaterialRequestDetail, PurchaseOrderDetail } from './ProcurementDetails'
 import { DocumentDetail, DPRDetail, SiteUpdateDetail, WorkPackageDetail } from './SiteDetails'
+import { Description, Header, Person, Properties, RecordFooter } from './common'
+import { PropertyRow } from '@/components/ui/display'
 
 export function RecordDrawer() {
   const { current, close } = useRecord()
@@ -118,6 +123,136 @@ function Detail({ kind, id }: { kind: string; id: string }) {
     case 'site_update': return <SiteUpdateDetail id={id} />
     case 'document': return <DocumentDetail id={id} />
     case 'work_package': return <WorkPackageDetail id={id} />
+    case 'ncr': return <NCRDrawerDetail id={id} />
+    case 'material_pass': return <MaterialPassDrawerDetail id={id} />
+    case 'invoice': return <InvoiceDrawerDetail id={id} />
     default: return null
   }
+}
+
+function NCRDrawerDetail({ id }: { id: string }) {
+  const { allowed, user } = useScope()
+  const updateNCR = useOrbit((s) => s.updateNCR)
+  const ncr = (allowed.ncrs ?? []).find((n) => n.id === id)
+  if (!ncr) return null
+  const canVerify = ['executive', 'project_manager', 'qc'].includes(user.role)
+  return (
+    <>
+      <Header
+        title={ncr.title}
+        status={
+          <>
+            <Status tone={ncr.status === 'closed' ? 'ok' : ncr.status === 'awaiting_qc' ? 'warn' : 'bad'}>
+              {ncr.status.replace('_', ' ')}
+            </Status>
+            <Status tone={ncr.severity === 'critical' ? 'bad' : 'accent'}>{ncr.severity}</Status>
+            <span className="text-meta text-ink-2">Round {ncr.reworkRound}</span>
+          </>
+        }
+      >
+        {(ncr.status === 'open' || ncr.status === 'in_rework') && (
+          <Button variant="primary" onClick={() => { updateNCR(ncr.id, { status: 'awaiting_qc' }); toast(`${ncr.ncrCode} sent for QC check`) }}>
+            Submit rework
+          </Button>
+        )}
+        {canVerify && ncr.status === 'awaiting_qc' && (
+          <Button variant="primary" onClick={() => { updateNCR(ncr.id, { status: 'closed' }); toast(`${ncr.ncrCode} closed`) }}>
+            Close NCR
+          </Button>
+        )}
+      </Header>
+      <Description>{ncr.description}</Description>
+      <Properties>
+        <PropertyRow label="Location">{ncr.location}</PropertyRow>
+        <PropertyRow label="Assigned to"><Person id={ncr.assignedToId} /></PropertyRow>
+        <PropertyRow label="Fix by">{fmtDate(ncr.fixBy)}</PropertyRow>
+        {ncr.rootCause && <PropertyRow label="Root cause">{ncr.rootCause}</PropertyRow>}
+        {ncr.capaAction && <PropertyRow label="CAPA">{ncr.capaAction}</PropertyRow>}
+      </Properties>
+      <div className="mx-5 mb-4">
+        <AttachmentGallery projectId={ncr.projectId} entityKind="ncr" entityId={ncr.id} />
+      </div>
+      <RecordFooter refTo={{ kind: 'ncr', id: ncr.id }} projectId={ncr.projectId} canAttach={false} />
+    </>
+  )
+}
+
+function MaterialPassDrawerDetail({ id }: { id: string }) {
+  const { allowed, user } = useScope()
+  const updatePass = useOrbit((s) => s.updateMaterialPass)
+  const pass = (allowed.materialPasses ?? []).find((p) => p.id === id)
+  if (!pass) return null
+  const canAct = ['executive', 'project_manager', 'stores', 'procurement'].includes(user.role)
+  return (
+    <>
+      <Header
+        title={pass.title}
+        status={
+          <>
+            <Status tone={pass.status === 'void' ? 'bad' : pass.status === 'issued' || pass.status === 'gate_verified' ? 'ok' : 'warn'}>
+              {pass.status.replace('_', ' ')}
+            </Status>
+            <span className="text-meta text-ink-2">Needed {fmtDate(pass.neededBy)}</span>
+          </>
+        }
+      >
+        {canAct && pass.status === 'pending_approval' && (
+          <Button variant="primary" onClick={() => { updatePass(pass.id, { status: 'approved' }); toast(`${pass.passCode} approved`) }}>
+            Approve
+          </Button>
+        )}
+        {canAct && (pass.status === 'approved' || pass.status === 'pending_approval') && (
+          <Button onClick={() => { updatePass(pass.id, { status: 'issued' }); toast(`${pass.passCode} issued`) }}>
+            Issue material
+          </Button>
+        )}
+      </Header>
+      <Description>{pass.description}</Description>
+      <Properties>
+        <PropertyRow label="Requested by"><Person id={pass.requestedById} /></PropertyRow>
+        <PropertyRow label="Receiver">{pass.takenByName || '—'}</PropertyRow>
+        {pass.vehicleNumber && <PropertyRow label="Vehicle">{pass.vehicleNumber}</PropertyRow>}
+        <PropertyRow label="Materials">{pass.items.map((i) => `${i.name} (${i.qty} ${i.unit})`).join(', ')}</PropertyRow>
+      </Properties>
+      <div className="mx-5 mb-4">
+        <AttachmentGallery projectId={pass.projectId} entityKind="material_pass" entityId={pass.id} />
+      </div>
+      <RecordFooter refTo={{ kind: 'material_pass', id: pass.id }} projectId={pass.projectId} canAttach={false} />
+    </>
+  )
+}
+
+function InvoiceDrawerDetail({ id }: { id: string }) {
+  const { allowed, db, canSeeFinance } = useScope()
+  const inv = (allowed.invoices ?? []).find((x) => x.id === id)
+  if (!inv || !canSeeFinance) return null
+  const org = db.orgs.find((o) => o.id === inv.orgId)
+  return (
+    <>
+      <Header
+        title={inv.title}
+        status={
+          <>
+            <Status tone={inv.status === 'paid' || inv.status === 'approved' ? 'ok' : inv.status === 'rejected' || inv.status === 'void' ? 'bad' : 'warn'}>
+              {inv.status.replace('_', ' ')}
+            </Status>
+            <span className="font-code text-meta text-ink-2">{inv.invoiceNumber}</span>
+          </>
+        }
+      />
+      <p className="px-5 pb-2 font-code text-display font-semibold tnum">{inr(inv.netPayableInr)}</p>
+      <Description>{inv.description}</Description>
+      <Properties>
+        <PropertyRow label="Contractor / Vendor">{org?.name ?? inv.orgId}</PropertyRow>
+        <PropertyRow label="Invoice date">{fmtDate(inv.invoiceDate)}</PropertyRow>
+        <PropertyRow label="Due date">{fmtDate(inv.dueDate)}</PropertyRow>
+        <PropertyRow label="GST">{inr(inv.gstInr)}</PropertyRow>
+        <PropertyRow label="Retention">{inr(inv.retentionInr)}</PropertyRow>
+      </Properties>
+      <div className="mx-5 mb-4">
+        <AttachmentGallery projectId={inv.projectId} entityKind="invoice" entityId={inv.id} isFinancial />
+      </div>
+      <RecordFooter refTo={{ kind: 'invoice', id: inv.id }} projectId={inv.projectId} canAttach={false} />
+    </>
+  )
 }

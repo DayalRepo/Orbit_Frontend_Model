@@ -2,17 +2,17 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import type { HonoAppEnv } from '../types'
 import { requireAuth } from '../middleware/auth'
-import { canAccessProject, canDeleteRecord } from '../lib/scope'
+import { canAccessProject, canDeleteRecord, canManageUsers } from '../lib/scope'
 import { writeAuditLog } from '../lib/audit'
 
 export const mediaRoutes = new Hono<HonoAppEnv>()
 
+// Note: image/svg+xml intentionally excluded to prevent stored inline XSS
 const ALLOWED_MIME_PREFIXES = [
   'image/jpeg',
   'image/png',
   'image/webp',
   'image/heic',
-  'image/svg+xml',
   'video/mp4',
   'video/webm',
   'video/quicktime',
@@ -25,8 +25,34 @@ const ALLOWED_MIME_PREFIXES = [
   'image/vnd.dwg',
 ]
 
+const ALLOWED_ENTITY_KINDS = new Set([
+  'project',
+  'unit',
+  'task',
+  'issue',
+  'rfi',
+  'ncr',
+  'inspection',
+  'approval',
+  'dpr',
+  'site_update',
+  'material_pass',
+  'material_request',
+  'store_request',
+  'work_package',
+  'purchase_order',
+  'invoice',
+  'delivery',
+  'grn',
+  'message',
+  'document',
+  'stock',
+  'brand',
+  'avatar',
+])
+
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024 // 50 MB for R2
-const MAX_D1_BLOB_BYTES = 1_400_000 // ~1.4 MB raw when using D1 blob fallback (D1 row limit ~2MB)
+const MAX_D1_BLOB_BYTES = 1_400_000 // ~1.4 MB raw when using D1 blob fallback
 
 function inferMediaType(mime: string): 'image' | 'video' | 'document' {
   if (mime.startsWith('image/')) return 'image'
@@ -91,7 +117,6 @@ async function readStoredBlob(
     }
   }
 
-  // Fallback: D1 media_blobs table (used on Cloudflare before R2 Dashboard toggle is clicked)
   const row = await env.DB.prepare(
     `SELECT content_type, size_bytes, data_base64, etag FROM media_blobs WHERE r2_key = ?`,
   )
@@ -130,6 +155,13 @@ mediaRoutes.get('/public/*', async (c) => {
     return c.json({ error: 'Invalid key' }, 400)
   }
 
+  const cfCache = typeof caches !== 'undefined' && 'default' in caches ? (caches as unknown as { default: Cache }).default : null
+  const cacheReq = new Request(c.req.url, { method: 'GET' })
+  if (cfCache) {
+    const hit = await cfCache.match(cacheReq)
+    if (hit) return hit
+  }
+
   const stored = await readStoredBlob(c.env, `public/${key}`)
   if (!stored) {
     return c.json({ error: 'Asset not found' }, 404)
@@ -139,7 +171,13 @@ mediaRoutes.get('/public/*', async (c) => {
   headers.set('Content-Type', stored.contentType)
   headers.set('etag', stored.etag)
   headers.set('Cache-Control', 'public, max-age=31536000, immutable')
-  return new Response(stored.body as BodyInit, { headers })
+  headers.set('X-Content-Type-Options', 'nosniff')
+  headers.set('Content-Security-Policy', 'sandbox')
+  const response = new Response(stored.body as BodyInit, { headers })
+  if (cfCache) {
+    c.executionCtx?.waitUntil(cfCache.put(cacheReq, response.clone()))
+  }
+  return response
 })
 
 // Authenticated attachment listing, upload, streaming (with video Range), metadata edit, and delete
@@ -150,6 +188,10 @@ mediaRoutes.get('/', async (c) => {
   const entityKind = c.req.query('entityKind')
   const entityId = c.req.query('entityId')
   const projectId = c.req.query('projectId')
+
+  if (projectId && !canAccessProject(user, projectId)) {
+    return c.json({ error: 'Forbidden', code: 'FORBIDDEN' }, 403)
+  }
 
   let rows: Record<string, unknown>[] = []
   if (entityKind && entityId) {
@@ -196,18 +238,26 @@ mediaRoutes.post('/upload', async (c) => {
   const file = rawFile as unknown as File
 
   const entityKind = String(form.get('entityKind') || 'document')
+  if (!ALLOWED_ENTITY_KINDS.has(entityKind)) {
+    return c.json({ error: `Invalid entityKind: ${entityKind}`, code: 'VALIDATION_ERROR' }, 400)
+  }
+
   const entityId = String(form.get('entityId') || 'general')
   const projectId = form.get('projectId') ? String(form.get('projectId')) : null
   const title = String(form.get('title') || file.name || 'Attachment').trim()
   const description = String(form.get('description') || '').trim()
   const category = String(form.get('category') || 'Photo').trim()
+  const revision = form.get('revision') ? String(form.get('revision')).trim() : null
   const isFinancial = form.get('isFinancial') === 'true' ? 1 : 0
 
   if (projectId && !canAccessProject(actor, projectId)) {
     return c.json({ error: 'No access to project', code: 'FORBIDDEN' }, 403)
   }
+  if (isFinancial === 1 && !actor.canSeeFinance) {
+    return c.json({ error: 'Financial access required', code: 'FINANCE_FORBIDDEN' }, 403)
+  }
 
-  const mime = file.type || 'application/octet-stream'
+  const mime = (file.type || 'application/octet-stream').toLowerCase()
   if (!ALLOWED_MIME_PREFIXES.some((prefix) => mime.startsWith(prefix))) {
     return c.json({ error: `Unsupported file type: ${mime}`, code: 'UNSUPPORTED_MIME' }, 415)
   }
@@ -253,8 +303,8 @@ mediaRoutes.post('/upload', async (c) => {
   await c.env.DB.prepare(
     `INSERT INTO attachments (
       id, project_id, entity_kind, entity_id, media_type, category, title, description,
-      file_name, r2_key, mime_type, size_bytes, is_public, is_financial, uploaded_by_id
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
+      file_name, r2_key, mime_type, size_bytes, revision, is_public, is_financial, uploaded_by_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)`,
   )
     .bind(
       id,
@@ -269,6 +319,7 @@ mediaRoutes.post('/upload', async (c) => {
       r2Key,
       mime,
       file.size,
+      revision,
       isFinancial,
       actor.id,
     )
@@ -298,6 +349,7 @@ mediaRoutes.post('/upload', async (c) => {
       r2Key,
       mimeType: mime,
       sizeBytes: file.size,
+      revision,
       url: `/v1/media/${id}/content`,
     },
     201,
@@ -328,7 +380,12 @@ mediaRoutes.get('/:id/content', async (c) => {
   headers.set('Content-Type', stored.contentType)
   headers.set('etag', stored.etag)
   headers.set('Accept-Ranges', 'bytes')
+  headers.set('X-Content-Type-Options', 'nosniff')
+  headers.set('Content-Security-Policy', 'sandbox')
   headers.set('Cache-Control', meta.is_public === 1 ? 'public, max-age=86400' : 'private, max-age=300')
+  if (c.req.query('download') === '1') {
+    headers.set('Content-Disposition', `attachment; filename="${String(meta.file_name || 'attachment')}"`)
+  }
 
   if (rangeHeader && stored.range) {
     const start = stored.range.offset
@@ -346,6 +403,7 @@ const updateMetaSchema = z.object({
   title: z.string().min(1).max(200).optional(),
   description: z.string().max(2000).optional(),
   category: z.string().max(80).optional(),
+  revision: z.string().max(40).nullable().optional(),
   markupJson: z.string().max(50000).nullable().optional(),
 })
 
@@ -357,20 +415,31 @@ mediaRoutes.patch('/:id', async (c) => {
     .first<Record<string, unknown>>()
   if (!existing) return c.json({ error: 'Attachment not found' }, 404)
 
+  if (existing.is_financial === 1 && !actor.canSeeFinance) {
+    return c.json({ error: 'Financial attachment restricted' }, 403)
+  }
+  if (existing.project_id && !canAccessProject(actor, String(existing.project_id))) {
+    return c.json({ error: 'Forbidden' }, 403)
+  }
+  const uploaderId = existing.uploaded_by_id ? String(existing.uploaded_by_id) : null
+  if (uploaderId && uploaderId !== actor.id && !canManageUsers(actor.role)) {
+    return c.json({ error: 'Only the uploader or a manager can edit this attachment' }, 403)
+  }
+
   const parsed = updateMetaSchema.safeParse(await c.req.json().catch(() => null))
   if (!parsed.success) return c.json({ error: 'Invalid metadata' }, 400)
   const d = parsed.data
 
   await c.env.DB.prepare(
     `UPDATE attachments
-     SET title = ?, description = ?, category = ?, markup_json = ?,
-         updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
+     SET title = ?, description = ?, category = ?, revision = ?, markup_json = ?
      WHERE id = ?`,
   )
     .bind(
       d.title?.trim() ?? existing.title,
       d.description?.trim() ?? existing.description,
       d.category?.trim() ?? existing.category,
+      d.revision !== undefined ? d.revision : existing.revision,
       d.markupJson !== undefined ? d.markupJson : existing.markup_json,
       id,
     )
@@ -396,7 +465,16 @@ mediaRoutes.delete('/:id', async (c) => {
     .bind(id)
     .first<Record<string, unknown>>()
   if (!existing) return c.json({ error: 'Attachment not found' }, 404)
-  if (!canDeleteRecord(actor, existing.uploaded_by_id ? String(existing.uploaded_by_id) : null)) {
+  if (existing.is_financial === 1 && !actor.canSeeFinance) {
+    return c.json({ error: 'Financial attachment restricted' }, 403)
+  }
+  if (
+    !canDeleteRecord(
+      actor,
+      existing.uploaded_by_id ? String(existing.uploaded_by_id) : null,
+      existing.project_id ? String(existing.project_id) : null,
+    )
+  ) {
     return c.json({ error: 'Not allowed to delete this attachment' }, 403)
   }
 
@@ -405,6 +483,15 @@ mediaRoutes.delete('/:id', async (c) => {
   )
     .bind(id)
     .run()
+
+  // Clean up non-public uploaded binary to avoid orphaned R2/D1 storage spend
+  const r2Key = String(existing.r2_key || '')
+  if (existing.is_public !== 1 && r2Key.startsWith('uploads/')) {
+    if (c.env.MEDIA && typeof c.env.MEDIA.delete === 'function') {
+      await c.env.MEDIA.delete(r2Key).catch(() => {})
+    }
+    await c.env.DB.prepare(`DELETE FROM media_blobs WHERE r2_key = ?`).bind(r2Key).run().catch(() => {})
+  }
 
   await writeAuditLog(c.env.DB, {
     actorId: actor.id,

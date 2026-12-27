@@ -23,6 +23,12 @@ export const SUGGESTIONS: Record<PersonaId, string[]> = {
     'Show the biggest problems in all projects.',
     'What must I decide this week?',
   ],
+  project_lead: [
+    'Which projects need attention today?',
+    'What is holding up villas across projects?',
+    'Which approvals and POs are waiting?',
+    'Show rework past the fix date.',
+  ],
   project_manager: [
     'What is holding up villas?',
     "How is each engineer's week going?",
@@ -42,6 +48,11 @@ export const SUGGESTIONS: Record<PersonaId, string[]> = {
   qc: [
     'Show my inspections waiting.',
     'Which villas have rework or NCRs?',
+  ],
+  safety: [
+    'Show open safety hazards across my sites.',
+    'Which Permits-to-Work are active today?',
+    'Show open safety NCRs.',
   ],
 }
 

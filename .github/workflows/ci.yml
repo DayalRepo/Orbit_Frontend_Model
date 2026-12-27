@@ -6,6 +6,13 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   frontend:
     name: Frontend (Typecheck, Tests & Build)
@@ -30,6 +37,9 @@ jobs:
         run: npm test
 
       - name: Build production web bundle
+        env:
+          VITE_DATA_MODE: api
+          VITE_API_BASE_URL: ${{ vars.VITE_API_BASE_URL || 'https://orbit-api.orbit-hallmark-prod.workers.dev' }}
         run: npm run build
 
   backend:
@@ -43,10 +53,12 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: backend/package-lock.json
 
       - name: Install backend dependencies
         working-directory: backend
-        run: npm install --no-audit --no-fund
+        run: npm ci
 
       - name: TypeScript typecheck
         working-directory: backend

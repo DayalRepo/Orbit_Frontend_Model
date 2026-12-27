@@ -35,6 +35,7 @@ import { HeadcountSection } from '@/features/labour/HeadcountSection'
 import { PassesSection } from '@/features/passes/PassesSection'
 import { InvoicesSection } from '@/features/invoices/InvoicesSection'
 import { NCRSection } from '@/features/ncrs/NCRSection'
+import { SafetySection } from '@/features/safety/SafetySection'
 import { openStoreForm } from '@/features/stores/ui'
 import { PROJECT_STATUS } from './status'
 
@@ -161,6 +162,7 @@ export function ProjectWorkspace() {
         {active === 'stores' && <StoresSection projectId={project.id} scope={scope} />}
         {active === 'progress' && ix && <ProgressSection project={project} ix={ix} scope={scope} />}
         {active === 'quality' && ix && <QualitySection ix={ix} db={scope.db} me={scope.user.id} isQC={scope.user.role === 'qc'} />}
+        {active === 'safety' && <SafetySection projectId={project.id} scope={scope} />}
         {active === 'ncrs' && <NCRSection projectId={project.id} scope={scope} />}
         {active === 'plan' && ix && <WeekPlanSection ix={ix} db={scope.db} project={project} user={scope.user} />}
         {active === 'work' && <WorkSection project={project} data={data} items={items} scope={scope} ix={ix} />}
@@ -323,7 +325,26 @@ function Team({ project, scope }: { project: Project; scope: Scope }) {
   const { db, user } = scope
   const nav = useNavigate()
   const createConversation = useOrbit((s) => s.createConversation)
-  const people = [project.pmId, ...project.siteManagerIds].map((id) => db.users.find((u) => u.id === id)).filter((u): u is NonNullable<typeof u> => !!u)
+  const roleOrder: Record<string, number> = {
+    project_manager: 0,
+    project_lead: 1,
+    site_engineer: 2,
+    qc: 3,
+    safety: 4,
+    stores: 5,
+    executive: 6,
+  }
+  const seen = new Set<string>()
+  const people = [
+    ...[project.pmId, ...project.siteManagerIds].map((id) => db.users.find((u) => u.id === id)),
+    ...db.users.filter((u) => u.isActive !== false && u.projectIds.includes(project.id) && ['project_lead', 'qc', 'safety', 'stores'].includes(u.role)),
+  ]
+    .filter((u): u is NonNullable<typeof u> => {
+      if (!u || seen.has(u.id)) return false
+      seen.add(u.id)
+      return true
+    })
+    .sort((a, b) => (roleOrder[a.role] ?? 9) - (roleOrder[b.role] ?? 9) || a.name.localeCompare(b.name))
   const contractors = db.orgs.filter((o) => o.type === 'contractor' && project.orgIds.includes(o.id))
   const message = (id: string) => {
     const u = db.users.find((x) => x.id === id)
@@ -331,14 +352,14 @@ function Team({ project, scope }: { project: Project; scope: Scope }) {
     nav(`/chat/${c.id}`)
   }
   return (
-    <Section title="People">
+    <Section title={`People · ${people.length}`}>
       <Panel>
         {people.map((u) => (
-          <div key={u.id} className="flex items-center gap-3 border-b border-line px-4 py-2.5 last:border-b-0">
+          <div key={u.id} className="flex items-center gap-3 border-b border-line px-3.5 py-2.5 last:border-b-0 sm:px-4">
             <Avatar user={u} size={30} />
             <span className="min-w-0 flex-1">
-              <span className="block text-label font-semibold leading-snug">{u.name}</span>
-              <span className="block text-meta leading-snug text-ink-2">{u.unitsLabel ? `${u.title} · ${u.unitsLabel}` : u.title}</span>
+              <span className="block truncate text-[14px] font-semibold leading-snug text-ink">{u.name}</span>
+              <span className="block truncate text-meta leading-snug text-ink-2">{u.unitsLabel ? `${u.title} · ${u.unitsLabel}` : u.title}</span>
             </span>
             {u.id !== user.id && <Button size="sm" onClick={() => message(u.id)}>Chat</Button>}
           </div>
@@ -357,14 +378,14 @@ function Team({ project, scope }: { project: Project; scope: Scope }) {
 function Overview({ project, data, items, scope, ix }: { project: Project; data: ScopedData; items: WorkItem[]; scope: Scope; ix?: BuildIndex }) {
   const blockers = items.filter(isCriticalBlocker).sort(rank)
   const insights = useMemo(() => computeInsights({ ...scope, view: data, selection: project.id }), [scope, data, project.id])
-  const isExec = scope.user.role === 'executive' || scope.user.role === 'project_manager'
+  const showModel = scope.user.role === 'executive' || scope.user.role === 'project_manager' || scope.user.role === 'project_lead'
   const nav = useNavigate()
   const hasTargets = data.milestones.some((m) => m.status !== 'done')
 
   return (
     <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_360px] lg:gap-8">
       <div className="flex min-w-0 flex-col gap-6">
-        {isExec && (
+        {showModel && (
           <div data-tour="project-model"><Suspense fallback={<div className={cn('animate-pulse rounded-panel bg-subtle', ix ? 'h-[420px]' : 'h-[320px]')} />}>
             <SiteModelCard project={project} ix={ix} height={ix ? 420 : 320} onUnit={(id) => nav(`/projects/${project.id}/units/${id}`)} />
           </Suspense></div>
@@ -372,7 +393,11 @@ function Overview({ project, data, items, scope, ix }: { project: Project; data:
         {/* Villa sites are read villa by villa; tower sites by workers and floors */}
         {ix && !isTowerSite(ix) ? <BuildOverview ix={ix} base={`/projects/${project.id}`} /> : <OnSite project={project} data={data} />}
         {ix && !isTowerSite(ix) && <UnitOverview ix={ix} base={`/projects/${project.id}`} />}
-        {ix && <FromSite ix={ix} action={<Link to={`/projects/${project.id}/quality`} className="text-label font-medium text-tint hover:underline">Open QC</Link>} />}
+        <FromSite
+          ix={ix}
+          projectId={project.id}
+          action={<Link to={`/projects/${project.id}/${ix ? 'quality' : 'documents'}`} className="text-label font-semibold text-tint hover:underline">{ix ? 'Open QC & files' : 'All files'}</Link>}
+        />
         {/* The Orbit note already says when nothing is stopped */}
         {blockers.length > 0 && (
           <Section title="Stopped work">

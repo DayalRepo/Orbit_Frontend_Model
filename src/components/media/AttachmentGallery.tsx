@@ -3,6 +3,8 @@ import { Camera, FileText, Film, Image as ImageIcon, Paperclip, Pencil, Play, Sh
 import { Button, IconButton } from '@/components/ui/controls'
 import { Sheet } from '@/components/ui/overlays'
 import { useOrbit } from '@/store/useOrbitStore'
+import { apiUploadMedia } from '@/services/apiClient'
+import { env } from '@/services/env'
 import { pickNativePhoto } from '@/platform/media'
 import { isNativePlatform } from '@/platform/runtime'
 import { saveAndShareText } from '@/platform/files'
@@ -47,10 +49,30 @@ export function AttachmentGallery({
   const [editing, setEditing] = useState<MediaAttachment | null>(null)
   const [editTitle, setEditTitle] = useState('')
   const [editDesc, setEditDesc] = useState('')
+  const [uploading, setUploading] = useState(false)
 
   async function handleNativeCamera() {
     const photo = await pickNativePhoto()
     if (!photo) return
+    let remoteUrl = photo.thumb || ''
+    if (env.dataMode === 'api' && env.apiBaseUrl && photo.thumb?.startsWith('data:')) {
+      try {
+        const blob = await fetch(photo.thumb).then((r) => r.blob())
+        const fd = new FormData()
+        fd.append('file', blob, photo.name)
+        fd.append('entityKind', entityKind)
+        fd.append('entityId', entityId)
+        if (projectId) fd.append('projectId', projectId)
+        fd.append('title', photo.name.replace(/\.[^.]+$/, ''))
+        fd.append('description', 'Captured directly from site mobile camera.')
+        fd.append('category', 'Photo')
+        fd.append('isFinancial', String(isFinancial))
+        const uploaded = await apiUploadMedia(fd)
+        remoteUrl = uploaded.url.startsWith('http') ? uploaded.url : `${env.apiBaseUrl}${uploaded.url}`
+      } catch {
+        /* keep local data URL when offline */
+      }
+    }
     addMedia({
       projectId,
       entityKind,
@@ -60,8 +82,8 @@ export function AttachmentGallery({
       title: photo.name.replace(/\.[^.]+$/, ''),
       description: 'Captured directly from site mobile camera.',
       fileName: photo.name,
-      url: photo.thumb || '',
-      thumbUrl: photo.thumb,
+      url: remoteUrl,
+      thumbUrl: remoteUrl,
       mimeType: 'image/jpeg',
       sizeBytes: photo.size,
       isFinancial,
@@ -69,28 +91,51 @@ export function AttachmentGallery({
     toast('Site photo attached')
   }
 
-  function handleFilePick(files: FileList | null) {
+  async function handleFilePick(files: FileList | null) {
     if (!files?.length) return
-    Array.from(files).forEach((file) => {
+    setUploading(true)
+    const list = Array.from(files)
+    for (const file of list) {
       const mediaType = detectType(file.type, file.name)
-      const url = URL.createObjectURL(file)
+      const category = mediaType === 'image' ? 'Photo' : mediaType === 'video' ? 'Site video' : 'Document'
+      const title = file.name.replace(/\.[^.]+$/, '')
+      const description = `${mediaType === 'video' ? 'Site walkthrough video' : mediaType === 'image' ? 'Site photo evidence' : 'Supporting project document'} (${formatBytes(file.size)}).`
+      let finalUrl = URL.createObjectURL(file)
+      if (env.dataMode === 'api' && env.apiBaseUrl) {
+        try {
+          const fd = new FormData()
+          fd.append('file', file)
+          fd.append('entityKind', entityKind)
+          fd.append('entityId', entityId)
+          if (projectId) fd.append('projectId', projectId)
+          fd.append('title', title)
+          fd.append('description', description)
+          fd.append('category', category)
+          fd.append('isFinancial', String(isFinancial))
+          const uploaded = await apiUploadMedia(fd)
+          finalUrl = uploaded.url.startsWith('http') ? uploaded.url : `${env.apiBaseUrl}${uploaded.url}`
+        } catch {
+          /* offline fallback uses local object URL */
+        }
+      }
       addMedia({
         projectId,
         entityKind,
         entityId,
         mediaType,
-        category: mediaType === 'image' ? 'Photo' : mediaType === 'video' ? 'Site video' : 'Document',
-        title: file.name.replace(/\.[^.]+$/, ''),
-        description: `${mediaType === 'video' ? 'Site walkthrough video' : mediaType === 'image' ? 'Site photo evidence' : 'Supporting project document'} (${formatBytes(file.size)}).`,
+        category,
+        title,
+        description,
         fileName: file.name,
-        url,
-        thumbUrl: mediaType === 'image' ? url : undefined,
+        url: finalUrl,
+        thumbUrl: mediaType === 'image' ? finalUrl : undefined,
         mimeType: file.type || 'application/octet-stream',
         sizeBytes: file.size,
         isFinancial,
       })
-    })
-    toast(`Attached ${files.length} ${files.length === 1 ? 'file' : 'files'}`)
+    }
+    setUploading(false)
+    toast(`Attached ${list.length} ${list.length === 1 ? 'file' : 'files'}`)
   }
 
   return (
@@ -106,8 +151,8 @@ export function AttachmentGallery({
                 Camera
               </Button>
             )}
-            <Button size="sm" icon={<Paperclip size={14} />} onClick={() => fileInputRef.current?.click()}>
-              Add image / video / doc
+            <Button size="sm" icon={<Paperclip size={14} />} disabled={uploading} onClick={() => fileInputRef.current?.click()}>
+              {uploading ? 'Uploading…' : 'Add image / video / doc'}
             </Button>
             <input
               ref={fileInputRef}
@@ -116,7 +161,7 @@ export function AttachmentGallery({
               accept="image/*,video/mp4,video/webm,video/quicktime,.pdf,.doc,.docx,.xls,.xlsx,.csv,.dwg"
               className="hidden"
               onChange={(e) => {
-                handleFilePick(e.target.files)
+                void handleFilePick(e.target.files)
                 e.target.value = ''
               }}
             />
@@ -278,7 +323,7 @@ export function AttachmentGallery({
               <input
                 value={editTitle}
                 onChange={(e) => setEditTitle(e.target.value)}
-                className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body"
+                className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body max-md:h-12"
               />
             </label>
             <label className="block">

@@ -12,6 +12,11 @@ import { invoicesRoutes } from './routes/invoices'
 import { mediaRoutes } from './routes/media'
 import { chatRoutes } from './routes/chat'
 import { syncRoutes } from './routes/sync'
+import { buildRoutes } from './routes/build'
+import { storesRoutes } from './routes/stores'
+import { safetyRoutes } from './routes/safety'
+import { notificationsRoutes } from './routes/notifications'
+import { bumpSyncVersion } from './lib/syncVersion'
 
 const app = new Hono<HonoAppEnv>()
 
@@ -20,8 +25,13 @@ const DEFAULT_ORIGINS = [
   'http://localhost',
   'http://localhost:5173',
   'http://127.0.0.1:5173',
+  'http://localhost:4173',
   'capacitor://localhost',
   'ionic://localhost',
+  'https://orbit-api.orbit-hallmark-prod.workers.dev',
+  'https://orbit-api.orbit-prod.workers.dev',
+  'https://api.orbitos.app',
+  'https://app.orbitos.app',
 ]
 
 // Security headers & request tracing
@@ -38,30 +48,43 @@ app.use('*', async (c, next) => {
   c.header('X-Frame-Options', 'DENY')
   c.header('Referrer-Policy', 'no-referrer')
   c.header('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()')
+  if (!c.res.headers.has('Content-Security-Policy')) {
+    c.header('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'")
+  }
   if (c.env.APP_ENV === 'production') {
     c.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains; preload')
   }
+
+  // Automatically bump company-wide KV sync version after any successful write mutation
+  if (
+    ['POST', 'PATCH', 'PUT', 'DELETE'].includes(c.req.method) &&
+    c.res.status >= 200 &&
+    c.res.status < 300 &&
+    !c.req.path.startsWith('/v1/auth/')
+  ) {
+    const auth = c.get('auth')
+    if (auth?.companyId) {
+      await bumpSyncVersion(c.env, auth.companyId)
+    }
+  }
 })
 
-// Dynamic CORS allowing Capacitor Android/iOS WebViews + configured web domains
+// Strict CORS allowlist for Capacitor Android/iOS WebViews + explicit configured web domains
 app.use(
   '*',
   cors({
     origin: (origin, c) => {
-      if (!origin) return '*'
+      if (!origin) return ''
       const extra = String((c.env as WorkerEnv).ALLOWED_ORIGINS || '')
         .split(',')
         .map((s) => s.trim())
         .filter(Boolean)
       const allowed = new Set([...DEFAULT_ORIGINS, ...extra])
-      if (allowed.has(origin) || origin.endsWith('.workers.dev') || origin.endsWith('.pages.dev')) {
-        return origin
-      }
-      return DEFAULT_ORIGINS[0]
+      return allowed.has(origin) ? origin : ''
     },
     allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     allowHeaders: ['Authorization', 'Content-Type', 'X-Orbit-Bookmark', 'X-Request-Id', 'Range'],
-    exposeHeaders: ['X-Request-Id', 'X-Orbit-Bookmark', 'Content-Range', 'Accept-Ranges'],
+    exposeHeaders: ['X-Request-Id', 'X-Orbit-Bookmark', 'Content-Range', 'Accept-Ranges', 'ETag'],
     maxAge: 86400,
     credentials: true,
   }),
@@ -72,7 +95,7 @@ app.get('/', (c) =>
     service: 'orbit-api',
     status: 'ok',
     env: c.env.APP_ENV || 'development',
-    version: '1.0.0',
+    version: '1.1.0',
     endpoints: {
       health: '/v1/health',
       demoAccounts: '/v1/auth/demo-accounts',
@@ -82,10 +105,15 @@ app.get('/', (c) =>
       tasks: '/v1/tasks',
       issues: '/v1/issues',
       ncrs: '/v1/ncrs',
+      build: '/v1/build/*',
+      stores: '/v1/stores/*',
+      safety: '/v1/safety/*',
       materialPasses: '/v1/passes',
       invoices: '/v1/invoices',
       media: '/v1/media',
       chat: '/v1/chat/conversations',
+      notifications: '/v1/notifications/*',
+      sync: 'POST /v1/sync/mutations',
       adminUsers: '/v1/admin/users',
     },
   }),
@@ -96,10 +124,14 @@ app.route('/v1/auth', authRoutes)
 app.route('/v1/admin', adminRoutes)
 app.route('/v1/bootstrap', bootstrapRoutes)
 app.route('/v1', workRoutes)
+app.route('/v1/build', buildRoutes)
+app.route('/v1/stores', storesRoutes)
+app.route('/v1/safety', safetyRoutes)
 app.route('/v1/passes', passesRoutes)
 app.route('/v1/invoices', invoicesRoutes)
 app.route('/v1/media', mediaRoutes)
 app.route('/v1/chat', chatRoutes)
+app.route('/v1/notifications', notificationsRoutes)
 app.route('/v1/sync', syncRoutes)
 
 app.notFound((c) => c.json({ error: 'Endpoint not found', code: 'NOT_FOUND' }, 404))
@@ -126,4 +158,39 @@ app.onError((err, c) => {
 
 export default {
   fetch: app.fetch,
+  async scheduled(controller: ScheduledController, env: WorkerEnv) {
+    // Free Cloudflare Cron Triggers:
+    // 1) '0 1 * * *' (01:00 UTC): Prune expired OTP challenges & revoked sessions older than 7 days
+    // 2) '30 2 * * *' (02:30 UTC / 08:00 IST): Log daily overdue NCR / rework count for ops observability
+    const nowIso = new Date().toISOString()
+    if (controller.cron === '0 1 * * *') {
+      await env.DB.batch([
+        env.DB.prepare(`DELETE FROM otp_challenges WHERE expires_at < ?`).bind(nowIso),
+        env.DB.prepare(
+          `DELETE FROM sessions WHERE (revoked_at IS NOT NULL OR expires_at < ?) AND updated_at < datetime('now', '-7 days')`,
+        ).bind(nowIso),
+      ])
+    } else {
+      const today = nowIso.slice(0, 10)
+      const [overdueNcrs, openSafetyHazards] = await Promise.all([
+        env.DB.prepare(
+          `SELECT COUNT(*) AS cnt FROM ncrs WHERE status IN ('open', 'in_rework') AND fix_by < ? AND deleted_at IS NULL`,
+        )
+          .bind(today)
+          .first<{ cnt: number }>(),
+        env.DB.prepare(
+          `SELECT COUNT(*) AS cnt FROM issues WHERE category = 'Safety' AND status != 'resolved' AND deleted_at IS NULL`,
+        ).first<{ cnt: number }>(),
+      ])
+      console.log(
+        JSON.stringify({
+          event: 'orbit_daily_site_digest',
+          cron: controller.cron,
+          date: today,
+          overdueNcrs: overdueNcrs?.cnt ?? 0,
+          openSafetyHazards: openSafetyHazards?.cnt ?? 0,
+        }),
+      )
+    }
+  },
 } satisfies ExportedHandler<WorkerEnv>

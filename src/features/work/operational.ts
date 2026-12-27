@@ -12,6 +12,7 @@ export type WorkTarget =
   | { kind: 'plan'; projectId: ID; planId?: ID; lineId?: ID; canComplete?: boolean }
   | { kind: 'receipt'; id: ID }
   | { kind: 'stores'; projectId: ID; view: 'orders' | 'receipts' | 'indents' }
+  | { kind: 'safety'; projectId: ID }
 
 export interface OperationalItem {
   id: string
@@ -120,8 +121,8 @@ export function operationalItems(scope: Scope): OperationalItem[] {
       }
     }
 
-    // The project manager: what only they can move, and what they are chasing others for
-    if (user.role === 'project_manager' && hasUnits(db, project.id)) {
+    // The project manager and project lead: what they can move, and what they are chasing others for
+    if ((user.role === 'project_manager' || user.role === 'project_lead') && hasUnits(db, project.id)) {
       const ix = buildIndex(db, project.id)
       for (const indent of db.indents.filter((i) => i.projectId === project.id && i.status === 'pending')) {
         const material = db.boq.find((b) => b.id === indent.itemId)
@@ -159,6 +160,27 @@ export function operationalItems(scope: Scope): OperationalItem[] {
           title: `Late delivery from ${vendor?.name ?? 'supplier'}`, code: order.code, detail: `${project.shortName} · goods not all in`,
           status: 'Late', priority: 'high', due: order.deliveryBy, sortAt: order.createdAt,
           target: { kind: 'stores', projectId: project.id, view: 'orders' }, isBlocked: true })
+      }
+    }
+
+    if (user.role === 'safety') {
+      for (const rec of (db.safetyInspections ?? []).filter((s) => s.projectId === project.id)) {
+        const done = rec.status === 'closed' || rec.status === 'revoked'
+        add({
+          id: `safety-${rec.id}`,
+          projectId: project.id,
+          view: done ? 'completed' : 'my',
+          category: 'site',
+          title: rec.title,
+          code: rec.code,
+          detail: `${project.shortName} · ${rec.location || 'Site'} · ${rec.permitType || rec.kind.replace('_', ' ')}`,
+          status: rec.status.replace('_', ' '),
+          priority: rec.severity,
+          due: rec.permitValidUntil,
+          sortAt: rec.updatedAt ?? rec.createdAt,
+          target: { kind: 'safety', projectId: project.id },
+          isBlocked: rec.status === 'action_required',
+        })
       }
     }
 

@@ -55,6 +55,7 @@ function SiteRow({ item, userRole, showProject }: { item: OperationalItem; userR
       case 'plan': nav(`/projects/${target.projectId}/plan`); break
       case 'receipt': openStoreForm({ kind: 'grn', poId: target.id }); break
       case 'stores': nav(`/projects/${target.projectId}/stores?view=${target.view}`); break
+      case 'safety': nav(`/projects/${target.projectId}/safety`); break
     }
   }
   const complete = (t: Extract<WorkTarget, { kind: 'plan' }>) => {

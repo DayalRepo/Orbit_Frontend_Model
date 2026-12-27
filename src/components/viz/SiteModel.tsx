@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
 import * as THREE from 'three'
-import { ArrowUpRight, LocateFixed, Minus, Moon, Pause, Play, Plus, Search, Sun, Sunrise, TriangleAlert } from 'lucide-react'
+import { ArrowUpRight, Cloud, LocateFixed, Minus, Moon, Pause, Play, Plus, Search, Sun, Sunrise, TriangleAlert } from 'lucide-react'
 import { cn } from '@/utils/format'
 import { isDark, useTheme } from '@/store/theme'
 import { CELL, currentOf, isTowerSite, wordsOf, type BuildIndex } from '@/features/build/model'
 import type { Project, ProjectStatus, Tower } from '@/types'
 import { ErrorBoundary } from '@/components/ui/ErrorBoundary'
-import { isNativePlatform } from '@/platform/runtime'
-import { attachCommunityAmenities, type LightingPreset } from '@/features/site-3d/models/communityEnhancer'
+import { createSceneEnvironment, type ClimatePreset } from '@/features/site-3d/engine/environment'
+import { attachCommunityAmenities, type CommunityAmenitiesHandle, type LightingPreset } from '@/features/site-3d/models/communityEnhancer'
 import { buildUnitScene, hexCss, LEGEND_ATTENTION, LEGEND_STAGE, unitSummary, type ColourMode, type UnitBounds } from './unitScene'
 
 export type { ColourMode } from './unitScene'
@@ -38,26 +38,26 @@ function makeKit() {
     unit: new THREE.BoxGeometry(1, 1, 1),
     pyramid: new THREE.ConeGeometry(Math.SQRT1_2, 1, 4).rotateY(Math.PI / 4),
     blob: new THREE.IcosahedronGeometry(1, 1),
-    board: std(dark ? 0x2a2926 : 0xf1efea),
-    road: std(dark ? 0x3b3935 : 0xdcd9d2),
-    lawn: std(0xd5e3c9),
-    sand: std(0xefe8db),
-    leaf: std(0xa8c49b, { flatShading: true }),
-    trunk: std(0xb8a28b),
-    plaster: std(0xfdfcf9),
-    concrete: std(0xe3e2df),
-    glass: std(0xb5cfe3, { roughness: 0.3 }),
-    water: std(0x9fd3e6, { roughness: 0.25 }),
-    timber: std(0xc9a27d),
-    roof: std(0xd6a88c, { flatShading: true }),
-    steel: std(0x9c9ca3),
-    railing: std(0xcfe2ee, { transparent: true, opacity: 0.55, depthWrite: false }),
-    ghost: std(dark ? 0x4a4843 : 0xeceae5, { roughness: 1, transparent: true, opacity: 0.45, depthWrite: false }),
+    board: std(dark ? 0x202722 : 0x7ca665),
+    road: std(dark ? 0x272b33 : 0x3c414a),
+    lawn: std(dark ? 0x2f5e36 : 0x4f9147),
+    sand: std(dark ? 0x4d4336 : 0xd2bf9f),
+    leaf: std(dark ? 0x2f6b38 : 0x3d803c, { flatShading: true }),
+    trunk: std(0x7c583c),
+    plaster: std(dark ? 0xd9d3c7 : 0xf2ece1),
+    concrete: std(dark ? 0x8a9099 : 0x9ea4ad),
+    glass: std(dark ? 0x437fb0 : 0x2f6fa3, { roughness: 0.2, metalness: 0.28 }),
+    water: std(0x26a3d4, { roughness: 0.16 }),
+    timber: std(0x9c5f30),
+    roof: std(0x8c4e32, { flatShading: true }),
+    steel: std(0x5e6673),
+    railing: std(0x7cb8de, { transparent: true, opacity: 0.62, depthWrite: false }),
+    ghost: std(dark ? 0x5a6270 : 0xb8c0cc, { roughness: 0.9, transparent: true, opacity: 0.34, depthWrite: false }),
     hidden: new THREE.MeshBasicMaterial(),
     working: {
-      on_track: std(0x63bf8a),
-      at_risk: std(0xeab54d),
-      delayed: std(0xee7b73),
+      on_track: std(0x16a34a),
+      at_risk: std(0xeab308),
+      delayed: std(0xef4444),
     } as Record<ProjectStatus, THREE.MeshStandardMaterial>,
   }
 }
@@ -328,9 +328,13 @@ interface Cam {
   angle: number
   goal: number
   tilt: number
+  goalTilt: number
   zoom: number
+  goalZoom: number
   panX: number
+  goalPanX: number
   panZ: number
+  goalPanZ: number
 }
 
 const ZOOM_MIN = 0.12
@@ -342,49 +346,36 @@ function createStage(
   group: THREE.Group,
   view: { halfWidth: number; halfDepth: number; insetTop: number; insetBottom: number; limitX: number; limitZ: number },
   cam: Cam,
+  initialClimate: ClimatePreset,
+  onContextLostCb: (lost: boolean) => void,
 ) {
   const scene = new THREE.Scene()
   scene.add(group)
   const height = new THREE.Box3().setFromObject(group).max.y
-
-  scene.add(new THREE.HemisphereLight(0xffffff, 0xe6e1d8, 1.75))
   const reach = Math.max(view.halfWidth, view.halfDepth, height) * 1.25
-  const sun = new THREE.DirectionalLight(0xfff5e8, 1.9)
-  sun.position.set(-reach * 0.7, reach * 1.5, reach * 0.9)
-  sun.castShadow = true
-  const shadowSize = isNativePlatform() || window.innerWidth < 768 ? 1024 : 2048
-  sun.shadow.mapSize.set(shadowSize, shadowSize)
-  Object.assign(sun.shadow.camera, { left: -reach, right: reach, top: reach, bottom: -reach, near: 0.1, far: reach * 5 })
-  sun.shadow.bias = -0.0004
-  sun.shadow.normalBias = 0.012
-  sun.shadow.radius = 4
-  scene.add(sun)
-  const fill = new THREE.DirectionalLight(0xffffff, 0.5)
-  scene.add(fill)
-
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(400, 400), new THREE.ShadowMaterial({ opacity: 0.1 }))
-  floor.rotation.x = -Math.PI / 2
-  floor.position.y = -0.13
-  floor.receiveShadow = true
-  scene.add(floor)
 
   const camera = new THREE.PerspectiveCamera(FOV, 1, 0.05, 800)
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'default' })
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
-  renderer.shadowMap.enabled = true
-  // The model stays still and the camera moves, so shadows only need baking once
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'default' })
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
   renderer.shadowMap.autoUpdate = false
-  renderer.shadowMap.needsUpdate = true
+
+  const env = createSceneEnvironment(scene, renderer, reach, isDark(), initialClimate, -0.145)
+
   const onContextLost = (ev: Event) => {
     ev.preventDefault()
+    onContextLostCb(true)
+  }
+  const onContextRestored = () => {
+    onContextLostCb(false)
+    renderer.shadowMap.needsUpdate = true
   }
   renderer.domElement.addEventListener('webglcontextlost', onContextLost, false)
+  renderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false)
   el.appendChild(renderer.domElement)
 
   const tan = Math.tan(THREE.MathUtils.degToRad(FOV / 2))
   let w = 0
   let h = 0
-  // Frame the model in the space the card's header and readout leave free
   const fit = (tilt: number) => {
     const sinT = Math.sin(tilt)
     const cosT = Math.cos(tilt)
@@ -413,7 +404,6 @@ function createStage(
   const place = () => {
     const f = fit(cam.tilt)
     const d = f.dist * cam.zoom
-    // Zoomed in, look at the ground rather than mid-air
     const focus = new THREE.Vector3(cam.panX, f.fy * Math.min(1, cam.zoom), cam.panZ)
     const sinT = Math.sin(cam.tilt)
     const cosT = Math.cos(cam.tilt)
@@ -425,14 +415,13 @@ function createStage(
 
   const stage = {
     scene,
+    env,
     resize: size,
     render() {
       if (!w || !h) return
       place()
-      fill.position.copy(camera.position)
       renderer.render(scene, camera)
     },
-    /** What is under a point: a unit id for unit scenes, or the floor tag for the older model */
     pick(x: number, y: number, hits: THREE.Object3D[]): Tag | undefined {
       if (!w || !h) return undefined
       place()
@@ -443,7 +432,6 @@ function createStage(
       if (ids && hit.instanceId !== undefined) return { unitId: ids[hit.instanceId] }
       return hit.object.userData
     },
-    /** Zoom about a point on the screen, keeping the ground under it still */
     zoomAt(x: number, y: number, factor: number) {
       place()
       ray.setFromCamera(ndc(x, y), camera)
@@ -455,9 +443,11 @@ function createStage(
         cam.panZ += (p.z - cam.panZ) * (1 - next / old)
       }
       cam.zoom = next
+      cam.goalZoom = next
+      cam.goalPanX = cam.panX
+      cam.goalPanZ = cam.panZ
       stage.clampPan()
     },
-    /** Move the board with the pointer, in screen pixels */
     pan(dx: number, dy: number) {
       const d = place()
       const k = (2 * d * tan) / Math.max(1, h)
@@ -465,16 +455,20 @@ function createStage(
       const s = Math.max(0.3, Math.sin(cam.tilt))
       cam.panX += -Math.cos(a) * dx * k - (Math.sin(a) * dy * k) / s
       cam.panZ += Math.sin(a) * dx * k - (Math.cos(a) * dy * k) / s
+      cam.goalPanX = cam.panX
+      cam.goalPanZ = cam.panZ
       stage.clampPan()
     },
     clampPan() {
       cam.panX = clamp(cam.panX, -view.limitX, view.limitX)
       cam.panZ = clamp(cam.panZ, -view.limitZ, view.limitZ)
+      cam.goalPanX = clamp(cam.goalPanX, -view.limitX, view.limitX)
+      cam.goalPanZ = clamp(cam.goalPanZ, -view.limitZ, view.limitZ)
     },
     dispose() {
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost)
-      renderer.dispose()
-      sun.shadow.map?.dispose()
+      renderer.domElement.removeEventListener('webglcontextrestored', onContextRestored)
+      env.dispose()
       scene.traverse((o) => {
         if (o instanceof THREE.Mesh || o instanceof THREE.LineSegments) {
           o.geometry.dispose()
@@ -483,6 +477,8 @@ function createStage(
           m.dispose()
         }
       })
+      renderer.dispose()
+      renderer.forceContextLoss()
       if (renderer.domElement.parentElement === el) el.removeChild(renderer.domElement)
     },
   }
@@ -521,7 +517,8 @@ interface SiteModelProps {
 
 function startCam(villaPlan: boolean, form: Project['form']): Cam {
   const angle = villaPlan ? 0 : -0.55
-  return { angle, goal: angle, tilt: villaPlan ? 0.86 : form === 'villa' ? 0.56 : 0.36, zoom: 1, panX: 0, panZ: 0 }
+  const tilt = villaPlan ? 0.86 : form === 'villa' ? 0.56 : 0.36
+  return { angle, goal: angle, tilt, goalTilt: tilt, zoom: 1, goalZoom: 1, panX: 0, goalPanX: 0, panZ: 0, goalPanZ: 0 }
 }
 
 export function SiteModel({
@@ -532,13 +529,22 @@ export function SiteModel({
   cb.current = { onFloor, onHover, onPick }
   const pausedRef = useRef(paused)
   pausedRef.current = paused
+  const lightingRef = useRef<ClimatePreset>(lighting)
+  lightingRef.current = lighting
   const list = towers ?? project.towers
   const villaPlan = !!ix && !isTowerSite(ix)
   const camRef = useRef<{ key: string; cam: Cam }>({ key: '', cam: startCam(villaPlan, project.form) })
   if (camRef.current.key !== project.id) camRef.current = { key: project.id, cam: startCam(villaPlan, project.form) }
-  const live = useRef<{ bounds: Map<string, UnitBounds>; sel: THREE.LineSegments; hov: THREE.LineSegments; dirty: () => void } | null>(null)
+  const live = useRef<{
+    bounds: Map<string, UnitBounds>
+    sel: THREE.LineSegments
+    hov: THREE.LineSegments
+    dirty: () => void
+    applyClimate: (climate: ClimatePreset) => void
+  } | null>(null)
   const [active, setActive] = useState(false)
   const [pointing, setPointing] = useState(false)
+  const [contextLost, setContextLost] = useState(false)
   const activeRef = useRef(false)
   activeRef.current = active
   const highlightKey = highlight?.join(',') ?? ''
@@ -552,6 +558,8 @@ export function SiteModel({
     let halfW: number
     let halfD: number
     let bounds = new Map<string, UnitBounds>()
+    let unitSetClimate: ((c: ClimatePreset) => void) | undefined
+    let unitDisposeTextures: (() => void) | undefined
     if (ix && ix.units.length) {
       const built = buildUnitScene(ix, project, { mode, highlight: highlight?.length ? new Set(highlight) : undefined, dark: isDark() })
       group.add(built.group)
@@ -559,18 +567,21 @@ export function SiteModel({
       bounds = built.bounds
       halfW = built.halfW
       halfD = built.halfD
+      unitSetClimate = built.setClimate
+      unitDisposeTextures = built.disposeTextures
     } else {
       const kit = makeKit()
       const meshes: THREE.Mesh[] = []
       ;({ halfW, halfD } = buildSite(kit, group, meshes, project, list))
       hits = meshes
     }
-    let disposeAmenities: (() => void) | null = null
+    let amenities: CommunityAmenitiesHandle | null = null
     if (project.form === 'villa') {
-      disposeAmenities = attachCommunityAmenities(group, { w: halfW * 2, d: halfD * 2 }, isDark(), lighting)
-      halfW += 2.2
-      halfD += 1.4
+      amenities = attachCommunityAmenities(group, { w: halfW * 2, d: halfD * 2 }, isDark(), lightingRef.current)
+      halfW += 2.6
+      halfD += 1.6
     }
+    unitSetClimate?.(lightingRef.current)
     const turning = !villaPlan
     const reach = Math.hypot(halfW, halfD)
     const stage = createStage(el, group, {
@@ -580,14 +591,8 @@ export function SiteModel({
       insetBottom: ix ? 64 : 28,
       limitX: halfW,
       limitZ: halfD,
-    }, cam)
-    if (lighting === 'golden') {
-      stage.scene.background = new THREE.Color(isDark() ? 0x241e19 : 0xf9f1e6)
-    } else if (lighting === 'evening') {
-      stage.scene.background = new THREE.Color(0x161b28)
-    }
+    }, cam, lightingRef.current, setContextLost)
 
-    // Selection and hover outlines, moved rather than rebuilt
     const edges = new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1))
     const outline = (color: number, opacity: number) => {
       const l = new THREE.LineSegments(edges.clone(), new THREE.LineBasicMaterial({ color, transparent: true, opacity, depthTest: false }))
@@ -602,16 +607,7 @@ export function SiteModel({
     edges.dispose()
 
     let dirty = true
-    const markDirty = () => {
-      dirty = true
-    }
-    live.current = { bounds, sel, hov, dirty: markDirty }
-    const ro = new ResizeObserver(() => {
-      stage.resize()
-      dirty = true
-    })
-    ro.observe(el)
-
+    let raf = 0
     const still = reducedMotion()
     const pointers = new Map<number, { x: number; y: number }>()
     let moved = 0
@@ -620,6 +616,25 @@ export function SiteModel({
     let pinch = 0
     let lastHover: string | null = null
     let hoverFrame = 0
+
+    const scheduleRender = () => {
+      dirty = true
+      if (!raf) raf = requestAnimationFrame(tick)
+    }
+
+    const applyClimate = (climate: ClimatePreset) => {
+      stage.env.update(climate, isDark())
+      amenities?.setClimate(climate)
+      unitSetClimate?.(climate)
+      scheduleRender()
+    }
+
+    live.current = { bounds, sel, hov, dirty: scheduleRender, applyClimate }
+    const ro = new ResizeObserver(() => {
+      stage.resize()
+      scheduleRender()
+    })
+    ro.observe(el)
 
     const center = () => {
       const ps = [...pointers.values()]
@@ -635,7 +650,6 @@ export function SiteModel({
     const move = (e: PointerEvent) => {
       const prev = pointers.get(e.pointerId)
       if (!prev) {
-        // Hovering with a mouse: read the unit under it, once a frame
         if (e.pointerType !== 'mouse' || !ix) return
         cancelAnimationFrame(hoverFrame)
         const { clientX, clientY } = e
@@ -657,7 +671,7 @@ export function SiteModel({
         stage.pan(after.x - before.x, after.y - before.y)
         pinch = after.d
         moved += 10
-        dirty = true
+        scheduleRender()
         return
       }
       const dx = e.clientX - prev.x
@@ -668,16 +682,16 @@ export function SiteModel({
       if (panMode) stage.pan(dx, dy)
       else {
         cam.goal -= dx * 0.008
-        cam.tilt = clamp(cam.tilt + dy * 0.004, 0.28, 1.3)
+        cam.tilt = clamp(cam.tilt + dy * 0.004, 0.24, 1.32)
+        cam.goalTilt = cam.tilt
       }
-      dirty = true
+      scheduleRender()
     }
     const up = (e: PointerEvent) => {
       const wasSingle = pointers.size === 1
       pointers.delete(e.pointerId)
       if (pointers.size < 2) pinch = 0
       if (!wasSingle || moved > 6) return
-      // A tap: read what is under it
       const hit = stage.pick(e.clientX, e.clientY, hits)
       if (ix) cb.current.onPick?.((hit?.unitId as string | undefined) ?? null)
       else if (hit?.tower) cb.current.onFloor?.(hit as unknown as FloorHit)
@@ -695,13 +709,13 @@ export function SiteModel({
         lastHover = null
         cb.current.onHover?.(null)
       }
+      if (!pausedRef.current && !still) scheduleRender()
     }
     const wheel = (e: WheelEvent) => {
-      // Trackpad pinch and ⌘ or Ctrl scroll always zoom; plain scroll only once the model is in use
       if (!(e.ctrlKey || e.metaKey || activeRef.current)) return
       e.preventDefault()
       stage.zoomAt(e.clientX, e.clientY, Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.0016)))
-      dirty = true
+      scheduleRender()
     }
     const menu = (e: Event) => e.preventDefault()
     el.addEventListener('pointerdown', down)
@@ -718,61 +732,74 @@ export function SiteModel({
         reset() {
           const s = startCam(villaPlan, project.form)
           cam.goal = s.angle
-          cam.tilt = s.tilt
-          cam.zoom = s.zoom
-          cam.panX = 0
-          cam.panZ = 0
-          dirty = true
+          cam.goalTilt = s.tilt
+          cam.goalZoom = s.zoom
+          cam.goalPanX = 0
+          cam.goalPanZ = 0
+          scheduleRender()
         },
         zoomBy(f: number) {
           const r = el.getBoundingClientRect()
           stage.zoomAt(r.left + r.width / 2, r.top + r.height / 2, f)
-          dirty = true
+          scheduleRender()
         },
         flyTo(unitId: string) {
           const b = bounds.get(unitId)
           if (!b) return
-          cam.panX = b.x
-          cam.panZ = b.z
-          cam.zoom = 0.28
-          cam.tilt = villaPlan ? 0.62 : 0.45
-          dirty = true
+          cam.goalPanX = b.x
+          cam.goalPanZ = b.z
+          cam.goalZoom = 0.28
+          cam.goalTilt = villaPlan ? 0.62 : 0.45
+          scheduleRender()
         },
         setPreset(preset: 'aerial' | 'street' | 'top') {
           if (preset === 'top') {
-            cam.tilt = 1.28
-            cam.zoom = 0.92
+            cam.goalTilt = 1.28
+            cam.goalZoom = 0.92
           } else if (preset === 'street') {
-            cam.tilt = 0.34
-            cam.zoom = 0.48
+            cam.goalTilt = 0.32
+            cam.goalZoom = 0.45
           } else {
             const s = startCam(villaPlan, project.form)
-            cam.tilt = s.tilt
-            cam.zoom = s.zoom
+            cam.goalTilt = s.tilt
+            cam.goalZoom = s.zoom
           }
-          dirty = true
+          scheduleRender()
         },
       }
     }
 
-    let raf = 0
     const tick = () => {
-      // Turn slowly on its own, unless paused, held, pointed at, or motion is reduced
-      if (!pausedRef.current && !still && !inside && pointers.size === 0) {
+      raf = 0
+      const autoSpin = !pausedRef.current && !still && !inside && pointers.size === 0
+      if (autoSpin) {
         cam.goal -= 0.0018
         dirty = true
       }
-      if (Math.abs(cam.goal - cam.angle) > 1e-4) {
-        cam.angle += (cam.goal - cam.angle) * (still ? 1 : 0.12)
-        dirty = true
+      const ease = still ? 1 : 0.14
+      let moving = autoSpin
+      const step = (cur: number, goal: number) => {
+        if (Math.abs(goal - cur) > 1e-4) {
+          moving = true
+          return cur + (goal - cur) * ease
+        }
+        return goal
       }
-      if (dirty) {
+      cam.angle = step(cam.angle, cam.goal)
+      cam.tilt = step(cam.tilt, cam.goalTilt)
+      cam.zoom = step(cam.zoom, cam.goalZoom)
+      cam.panX = step(cam.panX, cam.goalPanX)
+      cam.panZ = step(cam.panZ, cam.goalPanZ)
+
+      if (dirty || moving) {
         dirty = false
         stage.render()
       }
-      raf = requestAnimationFrame(tick)
+      if (moving) {
+        raf = requestAnimationFrame(tick)
+      }
     }
-    raf = requestAnimationFrame(tick)
+    scheduleRender()
 
     return () => {
       cancelAnimationFrame(raf)
@@ -788,11 +815,22 @@ export function SiteModel({
       el.removeEventListener('contextmenu', menu)
       if (apiRef) apiRef.current = null
       live.current = null
-      disposeAmenities?.()
+      amenities?.dispose()
+      unitDisposeTextures?.()
       stage.dispose()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [project.id, project.status, project.form, list.map((t) => `${t.id}:${t.currentLevel}`).join(), ix, mode, lighting, highlightKey])
+  }, [project.id, project.status, project.form, list.map((t) => `${t.id}:${t.currentLevel}`).join(), ix, mode, highlightKey])
+
+  // Update climate / lighting in-place without recreating the WebGLRenderer
+  useEffect(() => {
+    live.current?.applyClimate(lighting)
+  }, [lighting])
+
+  // Kick RAF when unpaused
+  useEffect(() => {
+    if (!paused) live.current?.dirty()
+  }, [paused])
 
   // Move the outlines when the selection or hover changes
   useEffect(() => {
@@ -820,16 +858,23 @@ export function SiteModel({
   }, [active])
 
   return (
-    <div
-      ref={mount}
-      style={{ height }}
-      onPointerDown={() => {
-        setActive(true)
-        setPointing(true)
-      }}
-      onPointerUp={() => setPointing(false)}
-      className={cn('w-full select-none', active ? 'touch-none' : 'touch-pan-y', pointing ? 'cursor-grabbing' : 'cursor-grab', className)}
-    />
+    <div className="relative w-full" style={{ height }}>
+      <div
+        ref={mount}
+        style={{ height }}
+        onPointerDown={() => {
+          setActive(true)
+          setPointing(true)
+        }}
+        onPointerUp={() => setPointing(false)}
+        className={cn('w-full select-none', active ? 'touch-none' : 'touch-pan-y', pointing ? 'cursor-grabbing' : 'cursor-grab', className)}
+      />
+      {contextLost && (
+        <div className="absolute inset-0 flex items-center justify-center bg-canvas/85 px-4 text-center text-meta text-ink-2 backdrop-blur-xs">
+          Restoring 3D graphics context…
+        </div>
+      )}
+    </div>
   )
 }
 
@@ -1001,10 +1046,22 @@ export function SiteModelCard({ project, towers, height, title, sub, children, c
                   </span>
                 )}
                 <ControlButton
-                  label={`Lighting: ${lighting}`}
-                  onClick={() => setLighting((l) => (l === 'day' ? 'golden' : l === 'golden' ? 'evening' : 'day'))}
+                  label={`Climate: ${lighting}`}
+                  onClick={() =>
+                    setLighting((l) =>
+                      l === 'day' ? 'golden' : l === 'golden' ? 'evening' : l === 'evening' ? 'overcast' : 'day',
+                    )
+                  }
                 >
-                  {lighting === 'day' ? <Sun size={14} /> : lighting === 'golden' ? <Sunrise size={14} /> : <Moon size={14} />}
+                  {lighting === 'day' ? (
+                    <Sun size={14} />
+                  ) : lighting === 'golden' ? (
+                    <Sunrise size={14} />
+                  ) : lighting === 'evening' ? (
+                    <Moon size={14} />
+                  ) : (
+                    <Cloud size={14} />
+                  )}
                 </ControlButton>
                 <ControlButton label="Zoom out" onClick={() => api.current?.zoomBy(1.35)}><Minus size={14} /></ControlButton>
                 <ControlButton label="Zoom in" onClick={() => api.current?.zoomBy(1 / 1.35)}><Plus size={14} /></ControlButton>

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { Undo2 } from 'lucide-react'
+import { Plus, Undo2 } from 'lucide-react'
 import { Button, Field, Input, Select, Textarea } from '@/components/ui/controls'
 import { Empty, Panel, Section, Status } from '@/components/ui/display'
 import { Sheet } from '@/components/ui/overlays'
@@ -207,17 +207,31 @@ export function ReturnRow({ r, keeper }: { r: MaterialReturn; keeper: boolean })
   const { db } = useScope()
   const it = db.boq.find((b) => b.id === r.itemId)!
   const unit = db.units.find((u) => u.id === r.unitId)
+  const task = r.linkedTaskId ? db.tasks.find((t) => t.id === r.linkedTaskId) : undefined
+  const issue = r.linkedIssueId ? db.issues.find((i) => i.id === r.linkedIssueId) : undefined
   const by = db.users.find((u) => u.id === r.engineerId)
   const short = r.status === 'received' ? r.qty - (r.receivedQty ?? 0) : 0
+  const sourceLabel = unit?.name ?? task?.code ?? issue?.code ?? 'Site'
   return (
-    <div className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-b-0">
-      <span className="flex size-8 shrink-0 items-center justify-center rounded-control bg-subtle text-ink-2"><Undo2 size={15} /></span>
+    <div className="flex items-start gap-3 border-b border-line px-3.5 py-3 last:border-b-0 sm:items-center sm:px-4">
+      <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-control bg-subtle text-ink-2 sm:mt-0"><Undo2 size={15} /></span>
       <div className="min-w-0 flex-1">
-        <p className="truncate text-label font-medium">{it.name}, {fmtQty(r.qty, it.unit)}</p>
-        <p className="truncate text-meta text-ink-2">{r.code} · from {unit?.name ?? 'site'} · {by?.name} · {timeAgo(r.at)}{short > EPS(it.unit) ? ` · ${fmtQty(short, it.unit)} short` : ''}</p>
+        <p className="truncate text-[14px] font-semibold leading-snug text-ink">{it.name} · {fmtQty(r.qty, it.unit)}</p>
+        <p className="mt-0.5 truncate text-meta text-ink-2">
+          {r.code} · from {sourceLabel}
+          {task && unit ? ` · ${task.code}` : ''}
+          {issue && unit ? ` · ${issue.code}` : ''}
+          {by ? ` · ${by.name}` : ''} · {timeAgo(r.at)}
+          {short > EPS(it.unit) ? ` · ${fmtQty(short, it.unit)} short` : ''}
+        </p>
+        {(r.reason || r.conditionNote) && (
+          <p className="mt-0.5 truncate text-meta text-ink-3">
+            {r.reason}{r.conditionNote ? ` · Check-in: ${r.conditionNote}` : ''}
+          </p>
+        )}
       </div>
       {r.status === 'pending' && keeper
-        ? <Button data-tour="return-take" size="sm" variant="primary" onClick={() => openStoreForm({ kind: 'takeback', returnId: r.id })}>Take back</Button>
+        ? <Button data-tour="return-take" size="sm" variant="primary" onClick={() => openStoreForm({ kind: 'takeback', returnId: r.id })}>Check in</Button>
         : <Status tone={r.status === 'received' ? (short > EPS(it.unit) ? 'warn' : 'ok') : 'warn'}>{r.status === 'received' ? 'In store' : 'Coming back'}</Status>}
     </div>
   )
@@ -228,29 +242,34 @@ export function TakeBackSheet({ returnId, onClose }: { returnId: ID; onClose: ()
   const r = db.materialReturns.find((x) => x.id === returnId)
   const it = r && db.boq.find((b) => b.id === r.itemId)
   const [qty, setQty] = useState(r ? String(r.qty) : '')
+  const [conditionNote, setConditionNote] = useState('')
   if (!r || !it) return null
   const unit = db.units.find((u) => u.id === r.unitId)
   const q = numIn(qty)
   const short = r.qty - q
   return (
     <Sheet
-      title={`Take back ${it.name.toLowerCase()}`}
+      title={`Check in ${it.name.toLowerCase()}`}
       subtitle={`${r.code} · from ${unit?.name ?? 'site'} · ${db.users.find((u) => u.id === r.engineerId)?.name}`}
       onClose={onClose}
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
           <Button variant="primary" disabled={q < 0 || q > r.qty} onClick={() => {
-            const code = act((db, me) => receiveReturn(db, me, r.id, q))
-            toast(`${code}: ${fmtQty(q, it.unit)} back in stock`)
+            const code = act((db, me) => receiveReturn(db, me, r.id, q, conditionNote))
+            toast(`${code}: ${fmtQty(q, it.unit)} back in warehouse stock`)
             onClose()
           }}>Check in</Button>
         </>
       }
     >
       <div className="flex flex-col gap-4">
-        <Field label={`Came back, in ${it.unit}`} hint={`Site says ${fmtQty(r.qty, it.unit)}.`} error={q > r.qty ? 'More than site sent.' : short > EPS(it.unit) ? `${fmtQty(short, it.unit)} less than site sent. It will show as lost on the engineer’s account.` : undefined}>
+        {r.reason && <p className="rounded-control bg-subtle px-3 py-2 text-label text-ink-2">{r.reason}</p>}
+        <Field label={`Received back, in ${it.unit}`} hint={`Site logged ${fmtQty(r.qty, it.unit)}.`} error={q > r.qty ? 'More than site sent.' : short > EPS(it.unit) ? `${fmtQty(short, it.unit)} less than site sent. It will show as lost on the engineer’s account.` : undefined}>
           {(id) => <Input id={id} type="number" inputMode="decimal" min={0} value={qty} onChange={(e) => setQty(e.target.value)} className="max-w-[200px]" />}
+        </Field>
+        <Field label="Warehouse condition note (optional)">
+          {(id) => <Textarea id={id} rows={2} value={conditionNote} onChange={(e) => setConditionNote(e.target.value)} placeholder="e.g. Dry and reusable, stacked in Bay B" />}
         </Field>
       </div>
     </Sheet>
@@ -263,7 +282,11 @@ export function ReturnsView({ projectId, keeper }: { projectId: ID; keeper: bool
   const pending = all.filter((r) => r.status === 'pending')
   return (
     <>
-      <Section tour="store-returns-list" title={`Coming back from site, ${pending.length}`}>
+      <Section
+        tour="store-returns-list"
+        title={`Coming back from site · ${pending.length}`}
+        action={keeper ? <Button size="sm" variant="primary" icon={<Plus size={14} />} onClick={() => openStoreForm({ kind: 'return', projectId })}>Log return</Button> : undefined}
+      >
         <Panel>{pending.length ? pending.map((r) => <ReturnRow key={r.id} r={r} keeper={keeper} />) : <Empty text="Nothing on its way back." />}</Panel>
       </Section>
       <Section title="Checked in">

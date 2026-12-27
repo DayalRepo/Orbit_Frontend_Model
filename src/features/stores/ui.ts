@@ -10,6 +10,7 @@ export type StoreForm =
   | { kind: 'import'; projectId: ID }
   | { kind: 'use'; unitId: ID; itemId: ID }
   | { kind: 'takeback'; returnId: ID }
+  | { kind: 'return'; projectId: ID; itemId?: ID; unitId?: ID; linkedTaskId?: ID; linkedIssueId?: ID }
 
 export const useStoresUI = create<{ form: StoreForm | null; open: (f: StoreForm) => void; close: () => void }>((set) => ({
   form: null,

@@ -1,19 +1,24 @@
 import { useEffect, useRef, useState } from 'react'
 import * as THREE from 'three'
-import { Layers, Moon, RotateCcw, Sun, Sunrise } from 'lucide-react'
+import { Cloud, Layers, Moon, RotateCcw, Sun, Sunrise } from 'lucide-react'
 import { cn } from '@/utils/format'
 import { isDark, useTheme } from '@/store/theme'
 import { createProceduralTextures } from '../engine/textures'
-import type { LightingPreset } from '../models/communityEnhancer'
+import { createSceneEnvironment, type ClimatePreset } from '../engine/environment'
 import type { Unit } from '@/types'
 
 type CutawayMode = 'assembled' | 'exploded' | 'ground' | 'first' | 'terrace'
 
+const reducedMotion = () =>
+  typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
 /**
- * Interactive single-villa / single-unit 3D cutaway inspector for UnitPage.
- * Builds a high-detail G+2 residential villa (3BHK or 4BHK) reflecting real
- * stage completion, interior room partitions in cutaway/exploded views,
- * Day/Golden/Evening lighting, and smooth touch orbit + pinch zoom.
+ * Photorealistic single-villa / tower-floor 3D cutaway inspector for UnitPage.
+ * Features procedural PBR textures + bump maps, Sky Dome + PMREM IBL reflections,
+ * 4 live climate presets (Day, Golden, Evening, Overcast) updated in place,
+ * distinct 3BHK / 4BHK architectural massing & interior cutaway rooms,
+ * structural tower-floor context (no grass lawn on high-rises), two-finger
+ * pinch-zoom + pan touch gestures, on-demand RAF, and WebGL context recovery.
  */
 export function Unit3DViewer({
   unit,
@@ -32,10 +37,15 @@ export function Unit3DViewer({
 }) {
   const hostRef = useRef<HTMLDivElement | null>(null)
   const [cutaway, setCutaway] = useState<CutawayMode>('assembled')
-  const [lighting, setLighting] = useState<LightingPreset>('day')
+  const [climate, setClimate] = useState<ClimatePreset>('day')
   const [resetTick, setResetTick] = useState(0)
   const [webglError, setWebglError] = useState(false)
+  const [contextLost, setContextLost] = useState(false)
   const themePref = useTheme((s) => s.pref)
+
+  const climateRef = useRef<ClimatePreset>(climate)
+  climateRef.current = climate
+  const liveRef = useRef<{ applyClimate: (c: ClimatePreset) => void } | null>(null)
 
   const completionRatio = totalStages > 0 ? Math.min(1, unit.doneThrough / totalStages) : 0.6
   const is4BHK = /4\s*bhk/i.test(unit.typology)
@@ -46,7 +56,7 @@ export function Unit3DViewer({
 
     let renderer: THREE.WebGLRenderer
     try {
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' })
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'default' })
     } catch {
       setWebglError(true)
       return
@@ -57,54 +67,28 @@ export function Unit3DViewer({
     const h = el.clientHeight || 320
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2))
     renderer.setSize(w, h)
-    renderer.shadowMap.enabled = true
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap
-    renderer.toneMapping = THREE.ACESFilmicToneMapping
-    renderer.toneMappingExposure = lighting === 'evening' ? 0.9 : lighting === 'golden' ? 1.12 : 1.05
     el.innerHTML = ''
     el.appendChild(renderer.domElement)
 
-    const scene = new THREE.Scene()
-    const bgHex =
-      lighting === 'evening'
-        ? 0x161a26
-        : lighting === 'golden'
-          ? dark
-            ? 0x26201c
-            : 0xf7eee3
-          : dark
-            ? 0x1b1a18
-            : 0xf3f1ec
-    scene.background = new THREE.Color(bgHex)
+    const onContextLost = (ev: Event) => {
+      ev.preventDefault()
+      setContextLost(true)
+    }
+    const onContextRestored = () => {
+      setContextLost(false)
+      renderer.shadowMap.needsUpdate = true
+    }
+    renderer.domElement.addEventListener('webglcontextlost', onContextLost, false)
+    renderer.domElement.addEventListener('webglcontextrestored', onContextRestored, false)
 
-    const camera = new THREE.PerspectiveCamera(36, w / h, 0.1, 100)
-    const target = new THREE.Vector3(0, 1.35, 0)
+    const scene = new THREE.Scene()
+    const camera = new THREE.PerspectiveCamera(35, w / h, 0.1, 140)
+    const target = new THREE.Vector3(0, isTowerFloor ? 1.05 : 1.45, 0)
     let yaw = 0.72
     let pitch = 0.44
-    let dist = is4BHK ? 10.6 : 9.8
+    let dist = isTowerFloor ? 9.2 : is4BHK ? 11.2 : 10.2
 
-    // Lighting setup tuned per preset
-    const hemi = new THREE.HemisphereLight(
-      lighting === 'evening' ? 0x6b82b8 : lighting === 'golden' ? 0xffdfb0 : 0xffffff,
-      dark ? 0x242220 : 0xd9d2c5,
-      lighting === 'evening' ? 0.65 : 1.05,
-    )
-    scene.add(hemi)
-
-    const sun = new THREE.DirectionalLight(
-      lighting === 'evening' ? 0x8ea8e6 : lighting === 'golden' ? 0xffb86b : 0xfff8ec,
-      lighting === 'evening' ? 0.7 : 1.55,
-    )
-    sun.position.set(lighting === 'golden' ? 9 : 6, lighting === 'golden' ? 5 : 10, 7)
-    sun.castShadow = true
-    sun.shadow.mapSize.set(1024, 1024)
-    sun.shadow.camera.near = 1
-    sun.shadow.camera.far = 30
-    sun.shadow.camera.left = -6
-    sun.shadow.camera.right = 6
-    sun.shadow.camera.top = 6
-    sun.shadow.camera.bottom = -6
-    scene.add(sun)
+    const env = createSceneEnvironment(scene, renderer, 6.8, dark, climateRef.current, -0.02)
 
     const tex = createProceduralTextures(dark)
     const disposables: Array<{ dispose: () => void }> = []
@@ -114,40 +98,43 @@ export function Unit3DViewer({
     }
 
     const box = track(new THREE.BoxGeometry(1, 1, 1))
-    const cyl = track(new THREE.CylinderGeometry(0.06, 0.08, 1, 8))
+    const cyl = track(new THREE.CylinderGeometry(0.055, 0.08, 1, 8))
     const blob = track(new THREE.IcosahedronGeometry(1, 1))
 
-    const matGrass = track(new THREE.MeshStandardMaterial({ map: tex.grass, roughness: 0.92 }))
-    const matPaver = track(new THREE.MeshStandardMaterial({ map: tex.paver, roughness: 0.85 }))
-    const matPlaster = track(new THREE.MeshStandardMaterial({ map: tex.plaster, roughness: 0.72 }))
-    const matConcrete = track(new THREE.MeshStandardMaterial({ color: 0xcbc7be, roughness: 0.88 }))
-    const matAccent = track(new THREE.MeshStandardMaterial({ color: 0x3b3d42, roughness: 0.6 }))
-    const matTimber = track(new THREE.MeshStandardMaterial({ color: 0xb68454, roughness: 0.72 }))
+    const matGrass = track(new THREE.MeshStandardMaterial({ map: tex.grass, bumpMap: tex.grassBump, bumpScale: 0.03, roughness: 0.92 }))
+    const matPaver = track(new THREE.MeshStandardMaterial({ map: tex.paver, bumpMap: tex.paverBump, bumpScale: 0.025, roughness: 0.84 }))
+    const matAsphalt = track(new THREE.MeshStandardMaterial({ map: tex.asphalt, bumpMap: tex.asphaltBump, bumpScale: 0.015, roughness: 0.88 }))
+    const matPlaster = track(new THREE.MeshStandardMaterial({ map: tex.plaster, bumpMap: tex.plasterBump, bumpScale: 0.018, roughness: 0.72 }))
+    const matConcrete = track(new THREE.MeshStandardMaterial({ map: tex.concrete, roughness: 0.88 }))
+    const matAccent = track(new THREE.MeshStandardMaterial({ color: 0x393c42, roughness: 0.56, metalness: 0.18 }))
+    const matTimber = track(new THREE.MeshStandardMaterial({ map: tex.timber, roughness: 0.7 }))
+    const matSolar = track(new THREE.MeshStandardMaterial({ map: tex.solar, roughness: 0.22, metalness: 0.45 }))
     const matGlass = track(
       new THREE.MeshStandardMaterial({
-        color: lighting === 'evening' ? 0xffe29c : 0x8bc0e0,
-        emissive: lighting === 'evening' ? 0xd99b38 : 0x000000,
-        emissiveIntensity: lighting === 'evening' ? 0.7 : 0,
-        roughness: 0.18,
-        metalness: 0.25,
+        color: 0x3574a8,
+        emissive: 0x000000,
+        emissiveIntensity: 0,
+        roughness: 0.14,
+        metalness: 0.36,
       }),
     )
     const matRail = track(
-      new THREE.MeshStandardMaterial({ color: 0xbfe0f5, transparent: true, opacity: 0.55, roughness: 0.15 }),
+      new THREE.MeshStandardMaterial({ color: 0x7cb8de, transparent: true, opacity: 0.6, roughness: 0.14, metalness: 0.22 }),
     )
     const matGhost = track(
       new THREE.MeshStandardMaterial({
-        color: dark ? 0x55524c : 0xe4e0d8,
+        color: dark ? 0x5a6270 : 0xb8c0cc,
         transparent: true,
-        opacity: 0.35,
+        opacity: 0.32,
         depthWrite: false,
       }),
     )
-    const matFloorTile = track(new THREE.MeshStandardMaterial({ color: 0xece6db, roughness: 0.55 }))
-    const matPartition = track(new THREE.MeshStandardMaterial({ color: 0xe2ddd4, roughness: 0.8 }))
-    const matLeaf = track(new THREE.MeshStandardMaterial({ color: 0x6c9c5e, flatShading: true, roughness: 0.85 }))
+    const matFloorTile = track(new THREE.MeshStandardMaterial({ color: 0xe8dfd0, roughness: 0.48 }))
+    const matPartition = track(new THREE.MeshStandardMaterial({ color: 0xd9d2c7, roughness: 0.8 }))
+    const matFurniture = track(new THREE.MeshStandardMaterial({ color: 0x9c7f63, roughness: 0.82 }))
+    const matLeaf = track(new THREE.MeshStandardMaterial({ color: dark ? 0x326634 : 0x3f823b, flatShading: true, roughness: 0.82 }))
     const matNcrPin = track(
-      new THREE.MeshStandardMaterial({ color: 0xcc3a2c, emissive: 0xcc3a2c, emissiveIntensity: 0.35 }),
+      new THREE.MeshStandardMaterial({ color: 0xcc3a2c, emissive: 0xcc3a2c, emissiveIntensity: 0.45 }),
     )
 
     const addBox = (
@@ -169,78 +156,109 @@ export function Unit3DViewer({
       return m
     }
 
-    const villaW = is4BHK ? 3.5 : 3.0
-    const villaD = is4BHK ? 3.9 : 3.4
+    const villaW = isTowerFloor ? 4.2 : is4BHK ? 3.6 : 3.05
+    const villaD = isTowerFloor ? 3.4 : is4BHK ? 4.0 : 3.45
 
-    // 1. Plot plinth, compound wall, driveway & front lawn
+    // 1. Base context: Villa landscaped plot + road vs High-Rise structural tower podium + adjacent ghost floors
     const baseGroup = new THREE.Group()
-    addBox(baseGroup, matGrass, villaW + 2.4, 0.14, villaD + 2.8, 0, 0, 0)
-    if (!isTowerFloor) {
-      addBox(matPaver ? baseGroup : baseGroup, matPaver, 1.35, 0.16, 2.2, -villaW / 2 + 0.55, 0.01, villaD / 2 + 0.35)
-      // Compound boundary wall (left, right, back)
-      addBox(baseGroup, matPlaster, villaW + 2.35, 0.42, 0.1, 0, 0.14, -villaD / 2 - 1.35)
-      addBox(baseGroup, matPlaster, 0.1, 0.42, villaD + 2.75, -villaW / 2 - 1.15, 0.14, 0)
-      addBox(baseGroup, matPlaster, 0.1, 0.42, villaD + 2.75, villaW / 2 + 1.15, 0.14, 0)
+    if (isTowerFloor) {
+      // Structural concrete podium slab + ghost lower floor & ghost upper floor framing this floor
+      addBox(baseGroup, matConcrete, villaW + 1.4, 0.16, villaD + 1.4, 0, -0.02, 0)
+      addBox(baseGroup, matGhost, villaW, 0.9, villaD, 0, 1.38, 0)
+    } else {
+      addBox(baseGroup, matGrass, villaW + 2.6, 0.14, villaD + 3.0, 0, 0, 0)
+      // Front street strip + curb
+      addBox(baseGroup, matAsphalt, villaW + 2.6, 0.04, 1.15, 0, 0.06, villaD / 2 + 2.05)
+      addBox(baseGroup, matConcrete, villaW + 2.6, 0.07, 0.1, 0, 0.08, villaD / 2 + 1.48)
+      // Paver driveway & walkway
+      addBox(baseGroup, matPaver, 1.42, 0.16, 2.25, -villaW / 2 + 0.58, 0.01, villaD / 2 + 0.36)
+      // Compound boundary wall (left, right, back) + gate pillars
+      addBox(baseGroup, matPlaster, villaW + 2.55, 0.44, 0.1, 0, 0.14, -villaD / 2 - 1.45)
+      addBox(baseGroup, matPlaster, 0.1, 0.44, villaD + 2.95, -villaW / 2 - 1.25, 0.14, 0)
+      addBox(baseGroup, matPlaster, 0.1, 0.44, villaD + 2.95, villaW / 2 + 1.25, 0.14, 0)
+      addBox(baseGroup, matAccent, 0.18, 0.58, 0.18, -villaW / 2 - 0.18, 0.14, villaD / 2 + 1.42)
+      addBox(baseGroup, matAccent, 0.18, 0.58, 0.18, -villaW / 2 + 1.35, 0.14, villaD / 2 + 1.42)
+
       // Ornamental lawn trees
       for (const [tx, tz] of [
-        [villaW / 2 + 0.55, villaD / 2 + 0.8],
-        [-villaW / 2 - 0.65, -villaD / 2 - 0.6],
+        [villaW / 2 + 0.62, villaD / 2 + 0.82],
+        [-villaW / 2 - 0.68, -villaD / 2 - 0.68],
+        [villaW / 2 + 0.55, -villaD / 2 - 0.55],
       ]) {
         const trunk = new THREE.Mesh(cyl, matTimber)
-        trunk.scale.set(1, 0.45, 1)
-        trunk.position.set(tx, 0.36, tz)
+        trunk.scale.set(1, 0.48, 1)
+        trunk.position.set(tx, 0.38, tz)
+        trunk.castShadow = true
         baseGroup.add(trunk)
         const crown = new THREE.Mesh(blob, matLeaf)
         crown.scale.set(0.32, 0.38, 0.32)
-        crown.position.set(tx, 0.72, tz)
+        crown.position.set(tx, 0.74, tz)
         crown.castShadow = true
         baseGroup.add(crown)
       }
     }
     scene.add(baseGroup)
 
+    // Stage-accurate progress flags
+    const groundBuilt = completionRatio >= 0.2
+    const firstBuilt = completionRatio >= 0.42
+    const terraceBuilt = completionRatio >= 0.62
+    const wallsFinished = completionRatio >= 0.72
+
     const buildFloorLevel = (levelIdx: number, built: boolean, showInterior: boolean) => {
       const g = new THREE.Group()
       const slabH = 0.12
-      const wallH = 1.05
-      const wallMat = built ? matPlaster : matGhost
+      const wallH = 1.06
+      const wallMat = built ? (wallsFinished ? matPlaster : matConcrete) : matGhost
 
-      // Slab + floor tiles
       addBox(g, built ? matConcrete : matGhost, villaW, slabH, villaD, 0, 0, 0)
       if (built) {
         addBox(g, matFloorTile, villaW - 0.18, 0.03, villaD - 0.18, 0, slabH, 0)
       }
 
       if (showInterior && built) {
-        // Cutaway low interior room walls (living, kitchen, bedrooms, stair core)
-        addBox(g, matPartition, 0.08, 0.52, villaD - 0.25, 0.15, slabH + 0.02, 0)
-        addBox(g, matPartition, villaW - 0.25, 0.52, 0.08, 0, slabH + 0.02, -0.2)
-        // Staircase core blocks
+        // Interior cutaway room partitions (Living, Kitchen, Bedrooms, Bath)
+        addBox(g, matPartition, 0.08, 0.54, villaD - 0.24, 0.15, slabH + 0.02, 0)
+        addBox(g, matPartition, villaW - 0.24, 0.54, 0.08, 0, slabH + 0.02, -0.22)
+        // Architectural furniture massing (sofa / bed / kitchen island)
+        addBox(g, matFurniture, 0.85, 0.22, 0.42, 0.82, slabH + 0.03, 0.65)
+        addBox(g, matFurniture, 0.92, 0.2, 0.82, 0.85, slabH + 0.03, -0.9)
+        addBox(g, matTimber, 0.9, 0.28, 0.35, -0.7, slabH + 0.03, -0.95)
+        // Staircase core
         for (let s = 0; s < 5; s++) {
           addBox(g, matTimber, 0.55, 0.12, 0.22, -villaW / 2 + 0.5, slabH + 0.03 + s * 0.1, -villaD / 2 + 0.45 + s * 0.2)
         }
-        // Low exterior perimeter walls so interior is clearly visible
+        // Low exterior perimeter walls
         addBox(g, matPlaster, villaW, 0.34, 0.1, 0, slabH, -villaD / 2 + 0.05)
         addBox(g, matPlaster, 0.1, 0.34, villaD, -villaW / 2 + 0.05, slabH, 0)
         addBox(g, matPlaster, 0.1, 0.34, villaD, villaW / 2 - 0.05, slabH, 0)
+      } else if (built && !wallsFinished) {
+        // RCC columns frame + slab in progress
+        for (const px of [-1, 0, 1]) {
+          for (const pz of [-1, 1]) {
+            addBox(g, matConcrete, 0.18, wallH, 0.18, px * (villaW / 2 - 0.12), slabH, pz * (villaD / 2 - 0.12))
+          }
+        }
+        addBox(g, matConcrete, villaW, 0.1, villaD, 0, slabH + wallH - 0.1, 0)
       } else {
         // Full architectural shell
         addBox(g, wallMat, villaW, wallH, villaD, 0, slabH, 0)
         if (built) {
-          // Recessed dark window frames + glazing on front & sides
-          addBox(g, matAccent, 1.05, 0.62, 0.08, 0.45, slabH + 0.22, villaD / 2 + 0.01)
-          addBox(g, matGlass, 0.94, 0.52, 0.1, 0.45, slabH + 0.27, villaD / 2 + 0.02)
-          addBox(g, matAccent, 0.08, 0.62, 1.15, villaW / 2 + 0.01, slabH + 0.22, 0)
-          addBox(g, matGlass, 0.1, 0.52, 1.04, villaW / 2 + 0.02, slabH + 0.27, 0)
+          addBox(g, matAccent, 1.12, 0.64, 0.08, 0.48, slabH + 0.22, villaD / 2 + 0.01)
+          addBox(g, matGlass, 1.0, 0.54, 0.1, 0.48, slabH + 0.27, villaD / 2 + 0.02)
+          addBox(g, matAccent, 0.08, 0.64, 1.2, villaW / 2 + 0.01, slabH + 0.22, 0)
+          addBox(g, matGlass, 0.1, 0.54, 1.08, villaW / 2 + 0.02, slabH + 0.27, 0)
+          addBox(g, matAccent, 0.08, 0.58, 0.95, -villaW / 2 - 0.01, slabH + 0.24, -0.25)
+          addBox(g, matGlass, 0.1, 0.48, 0.84, -villaW / 2 - 0.02, slabH + 0.29, -0.25)
 
-          if (levelIdx === 0) {
-            // Timber main entry door & portico canopy
-            addBox(g, matTimber, 0.62, 0.82, 0.1, -0.65, slabH, villaD / 2 + 0.02)
-            addBox(g, matAccent, 1.45, 0.08, 0.72, -0.55, slabH + wallH - 0.08, villaD / 2 + 0.36)
+          if (levelIdx === 0 && !isTowerFloor) {
+            // Timber main entry door & cantilevered portico canopy
+            addBox(g, matTimber, 0.64, 0.84, 0.1, -0.68, slabH, villaD / 2 + 0.02)
+            addBox(g, matAccent, 1.52, 0.08, 0.78, -0.58, slabH + wallH - 0.08, villaD / 2 + 0.39)
           } else {
-            // Cantilevered balcony slab + glass railing + timber louvers
-            addBox(g, matConcrete, 1.6, 0.08, 0.62, -0.45, slabH, villaD / 2 + 0.31)
-            addBox(g, matRail, 1.56, 0.36, 0.04, -0.45, slabH + 0.08, villaD / 2 + 0.6)
+            // Cantilevered balcony slab + frameless glass railing + vertical timber louvers
+            addBox(g, matConcrete, 1.68, 0.08, 0.65, -0.45, slabH, villaD / 2 + 0.32)
+            addBox(g, matRail, 1.62, 0.36, 0.04, -0.45, slabH + 0.08, villaD / 2 + 0.62)
             addBox(g, matTimber, 0.38, wallH - 0.06, 0.08, -villaW / 2 + 0.3, slabH + 0.03, villaD / 2 + 0.03)
           }
         }
@@ -248,17 +266,13 @@ export function Unit3DViewer({
       return g
     }
 
-    const groundBuilt = completionRatio >= 0.22
-    const firstBuilt = completionRatio >= 0.48
-    const terraceBuilt = completionRatio >= 0.72
-
     const explodeGap = cutaway === 'exploded' ? 0.85 : 0
     const showGround = cutaway !== 'first' && cutaway !== 'terrace'
     const showFirst = !isTowerFloor && cutaway !== 'ground' && cutaway !== 'terrace'
     const showTerrace = !isTowerFloor && cutaway !== 'ground' && cutaway !== 'first'
 
     if (showGround) {
-      const gf = buildFloorLevel(0, groundBuilt, cutaway === 'ground' || cutaway === 'exploded')
+      const gf = buildFloorLevel(0, groundBuilt, isTowerFloor ? cutaway === 'exploded' || cutaway === 'ground' : cutaway === 'ground' || cutaway === 'exploded')
       gf.position.y = 0.15
       scene.add(gf)
     }
@@ -272,77 +286,130 @@ export function Unit3DViewer({
     if (showTerrace) {
       const tf = new THREE.Group()
       const roofY = 0.15 + 2.36 + explodeGap * 2
-      const roofMat = terraceBuilt ? matPlaster : matGhost
+      const roofMat = terraceBuilt ? (wallsFinished ? matPlaster : matConcrete) : matGhost
       addBox(tf, terraceBuilt ? matConcrete : matGhost, villaW + 0.12, 0.12, villaD + 0.12, 0, 0, 0)
-      // Parapet wall
       addBox(tf, roofMat, villaW + 0.12, 0.32, 0.1, 0, 0.12, villaD / 2 + 0.01)
       addBox(tf, roofMat, villaW + 0.12, 0.32, 0.1, 0, 0.12, -villaD / 2 - 0.01)
       addBox(tf, roofMat, 0.1, 0.32, villaD + 0.12, -villaW / 2 - 0.01, 0.12, 0)
       addBox(tf, roofMat, 0.1, 0.32, villaD + 0.12, villaW / 2 + 0.01, 0.12, 0)
-      // Stair headroom + contemporary timber pergola + solar panel array
-      addBox(tf, roofMat, 1.1, 0.72, 1.2, -villaW / 2 + 0.65, 0.12, -villaD / 2 + 0.7)
+      addBox(tf, roofMat, 1.15, 0.74, 1.22, -villaW / 2 + 0.68, 0.12, -villaD / 2 + 0.72)
       if (terraceBuilt) {
         for (let b = 0; b < 5; b++) {
-          addBox(tf, matTimber, 1.35, 0.06, 0.08, 0.45, 0.68, -0.6 + b * 0.3)
+          addBox(tf, matTimber, 1.4, 0.06, 0.08, 0.48, 0.7, -0.6 + b * 0.3)
         }
-        addBox(tf, matAccent, 0.9, 0.04, 0.6, -villaW / 2 + 0.65, 0.86, -villaD / 2 + 0.7)
+        // Rooftop solar photovoltaic array
+        addBox(tf, matSolar, 1.0, 0.04, 0.68, -villaW / 2 + 0.68, 0.88, -villaD / 2 + 0.72)
       }
       tf.position.y = roofY
       scene.add(tf)
     }
 
-    // Floating 3D NCR Alert Beacon if open NCRs exist on this unit
     let beacon: THREE.Mesh | null = null
     if (ncrCount > 0) {
       beacon = new THREE.Mesh(blob, matNcrPin)
       beacon.scale.set(0.22, 0.22, 0.22)
-      beacon.position.set(villaW / 2 - 0.2, 3.6 + explodeGap * 2, villaD / 2 - 0.2)
+      beacon.position.set(villaW / 2 - 0.2, (isTowerFloor ? 1.85 : 3.6) + explodeGap * 2, villaD / 2 - 0.2)
       scene.add(beacon)
     }
 
-    const updateCam = () => {
+    const applyGlassClimate = (c: ClimatePreset) => {
+      const evening = c === 'evening'
+      const golden = c === 'golden'
+      matGlass.color.setHex(evening ? 0xffe29c : golden ? 0xc2d5e8 : 0x8bc0e0)
+      matGlass.emissive.setHex(evening ? 0xd99b38 : golden ? 0x5c3b16 : 0x000000)
+      matGlass.emissiveIntensity = evening ? 0.82 : golden ? 0.18 : 0
+    }
+    applyGlassClimate(climateRef.current)
+
+    let raf = 0
+    let autoSpin = !reducedMotion()
+    const renderNow = () => {
       camera.position.set(
         target.x + dist * Math.cos(pitch) * Math.sin(yaw),
         target.y + dist * Math.sin(pitch),
         target.z + dist * Math.cos(pitch) * Math.cos(yaw),
       )
       camera.lookAt(target)
+      renderer.render(scene, camera)
     }
-    updateCam()
 
-    // Pointer & touch orbit + wheel zoom
-    let dragging = false
-    let lastX = 0
-    let lastY = 0
-    let autoSpin = true
+    const requestFrame = () => {
+      if (!raf) raf = requestAnimationFrame(animate)
+    }
+
+    const animate = (t: number) => {
+      raf = 0
+      if (autoSpin) yaw += 0.0022
+      if (beacon) {
+        beacon.position.y = (isTowerFloor ? 1.85 : 3.55) + explodeGap * 2 + Math.sin(t * 0.004) * 0.1
+      }
+      renderNow()
+      if (autoSpin || beacon) {
+        raf = requestAnimationFrame(animate)
+      }
+    }
+
+    liveRef.current = {
+      applyClimate: (c: ClimatePreset) => {
+        env.update(c, isDark())
+        applyGlassClimate(c)
+        requestFrame()
+      },
+    }
+
+    // Multi-touch orbit, two-finger pinch-zoom & pan, and wheel zoom
+    const pointers = new Map<number, { x: number; y: number }>()
+    let prevPinch = 0
     const dom = renderer.domElement
     dom.style.touchAction = 'none'
 
+    const pinchCenter = () => {
+      const ps = [...pointers.values()]
+      return {
+        x: (ps[0].x + ps[1].x) / 2,
+        y: (ps[0].y + ps[1].y) / 2,
+        d: Math.hypot(ps[0].x - ps[1].x, ps[0].y - ps[1].y),
+      }
+    }
+
     const onDown = (e: PointerEvent) => {
-      dragging = true
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
       autoSpin = false
-      lastX = e.clientX
-      lastY = e.clientY
       dom.setPointerCapture(e.pointerId)
+      if (pointers.size === 2) prevPinch = pinchCenter().d
     }
     const onMove = (e: PointerEvent) => {
-      if (!dragging) return
-      const dx = e.clientX - lastX
-      const dy = e.clientY - lastY
-      lastX = e.clientX
-      lastY = e.clientY
+      const prev = pointers.get(e.pointerId)
+      if (!prev) return
+      if (pointers.size === 2) {
+        const before = pinchCenter()
+        pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
+        const after = pinchCenter()
+        if (prevPinch > 0 && after.d > 0) {
+          dist = Math.max(4.8, Math.min(18, dist * (prevPinch / after.d)))
+        }
+        target.x = Math.max(-2.5, Math.min(2.5, target.x - (after.x - before.x) * 0.006))
+        target.y = Math.max(0.4, Math.min(3.5, target.y + (after.y - before.y) * 0.006))
+        prevPinch = after.d
+        requestFrame()
+        return
+      }
+      const dx = e.clientX - prev.x
+      const dy = e.clientY - prev.y
+      pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
       yaw -= dx * 0.008
-      pitch = Math.max(0.14, Math.min(1.35, pitch + dy * 0.007))
-      updateCam()
+      pitch = Math.max(0.12, Math.min(1.36, pitch + dy * 0.007))
+      requestFrame()
     }
     const onUp = (e: PointerEvent) => {
-      dragging = false
+      pointers.delete(e.pointerId)
+      if (pointers.size < 2) prevPinch = 0
       if (dom.hasPointerCapture(e.pointerId)) dom.releasePointerCapture(e.pointerId)
     }
     const onWheel = (e: WheelEvent) => {
       e.preventDefault()
-      dist = Math.max(5.5, Math.min(16, dist + e.deltaY * 0.01))
-      updateCam()
+      dist = Math.max(4.8, Math.min(18, dist + e.deltaY * 0.01))
+      requestFrame()
     }
 
     dom.addEventListener('pointerdown', onDown)
@@ -357,36 +424,34 @@ export function Unit3DViewer({
       camera.aspect = nw / nh
       camera.updateProjectionMatrix()
       renderer.setSize(nw, nh)
+      requestFrame()
     })
     ro.observe(el)
 
-    let raf = 0
-    const animate = (t: number) => {
-      raf = requestAnimationFrame(animate)
-      if (autoSpin) {
-        yaw += 0.0022
-        updateCam()
-      }
-      if (beacon) {
-        beacon.position.y = 3.55 + explodeGap * 2 + Math.sin(t * 0.004) * 0.12
-      }
-      renderer.render(scene, camera)
-    }
-    raf = requestAnimationFrame(animate)
+    requestFrame()
 
     return () => {
       cancelAnimationFrame(raf)
       ro.disconnect()
+      liveRef.current = null
       dom.removeEventListener('pointerdown', onDown)
       dom.removeEventListener('pointermove', onMove)
       dom.removeEventListener('pointerup', onUp)
       dom.removeEventListener('pointercancel', onUp)
       dom.removeEventListener('wheel', onWheel)
+      dom.removeEventListener('webglcontextlost', onContextLost)
+      dom.removeEventListener('webglcontextrestored', onContextRestored)
+      env.dispose()
       tex.dispose()
       for (const d of disposables) d.dispose()
       renderer.dispose()
+      renderer.forceContextLoss()
     }
-  }, [unit.id, unit.doneThrough, unit.typology, totalStages, isTowerFloor, is4BHK, cutaway, lighting, resetTick, themePref, ncrCount])
+  }, [unit.id, unit.doneThrough, unit.typology, totalStages, isTowerFloor, is4BHK, cutaway, resetTick, themePref, ncrCount])
+
+  useEffect(() => {
+    liveRef.current?.applyClimate(climate)
+  }, [climate])
 
   if (webglError) {
     return (
@@ -413,15 +478,16 @@ export function Unit3DViewer({
             ['day', Sun, 'Day'],
             ['golden', Sunrise, 'Golden'],
             ['evening', Moon, 'Evening'],
+            ['overcast', Cloud, 'Overcast'],
           ] as const).map(([mode, Icon, label]) => (
             <button
               key={mode}
               type="button"
-              title={`${label} lighting`}
-              onClick={() => setLighting(mode)}
+              title={`${label} climate`}
+              onClick={() => setClimate(mode)}
               className={cn(
-                'flex h-7 items-center gap-1 rounded-control px-2 text-micro font-medium transition-colors',
-                lighting === mode ? 'bg-tint text-on-tint' : 'bg-subtle text-ink-2 hover:text-ink',
+                'flex h-7 items-center gap-1 rounded-control px-2 text-micro font-medium transition-colors max-md:h-9',
+                climate === mode ? 'bg-tint text-on-tint' : 'bg-subtle text-ink-2 hover:text-ink',
               )}
             >
               <Icon size={12} />
@@ -435,7 +501,7 @@ export function Unit3DViewer({
               setCutaway('assembled')
               setResetTick((n) => n + 1)
             }}
-            className="flex size-7 items-center justify-center rounded-control bg-subtle text-ink-2 hover:text-ink"
+            className="flex size-7 items-center justify-center rounded-control bg-subtle text-ink-2 hover:text-ink max-md:size-9"
           >
             <RotateCcw size={13} />
           </button>
@@ -444,6 +510,11 @@ export function Unit3DViewer({
 
       <div className="relative h-[300px] w-full sm:h-[340px]">
         <div ref={hostRef} className="size-full cursor-grab active:cursor-grabbing" />
+        {contextLost && (
+          <div className="absolute inset-0 flex items-center justify-center bg-canvas/85 px-4 text-center text-meta text-ink-2">
+            Restoring 3D graphics context…
+          </div>
+        )}
         {ncrCount > 0 && (
           <span className="pointer-events-none absolute right-3 top-3 rounded-full bg-bad px-2.5 py-1 text-micro font-semibold text-white shadow-float">
             {ncrCount} active {ncrCount === 1 ? 'NCR' : 'NCRs'}
@@ -451,36 +522,38 @@ export function Unit3DViewer({
         )}
       </div>
 
-      {!isTowerFloor && (
-        <div className="flex flex-wrap items-center gap-1.5 border-t border-line bg-canvas/70 px-3 py-2">
-          <span className="mr-1 inline-flex items-center gap-1 text-micro font-medium text-ink-3">
-            <Layers size={12} /> Cutaway:
-          </span>
-          {(
-            [
+      <div className="flex flex-wrap items-center gap-1.5 border-t border-line bg-canvas/70 px-3 py-2">
+        <span className="mr-1 inline-flex items-center gap-1 text-micro font-medium text-ink-3">
+          <Layers size={12} /> View:
+        </span>
+        {(isTowerFloor
+          ? ([
+              ['assembled', 'Full Floor'],
+              ['ground', 'Interior Cutaway'],
+            ] as const)
+          : ([
               ['assembled', 'Full Villa'],
               ['exploded', 'Exploded'],
               ['ground', 'Ground Floor'],
               ['first', 'First Floor'],
               ['terrace', 'Terrace'],
-            ] as const
-          ).map(([mode, label]) => (
-            <button
-              key={mode}
-              type="button"
-              onClick={() => setCutaway(mode)}
-              className={cn(
-                'rounded-full px-2.5 py-1 text-micro font-medium transition-colors',
-                cutaway === mode
-                  ? 'bg-ink text-on-inverse'
-                  : 'border border-line-strong bg-surface text-ink-2 hover:text-ink',
-              )}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      )}
+            ] as const)
+        ).map(([mode, label]) => (
+          <button
+            key={mode}
+            type="button"
+            onClick={() => setCutaway(mode)}
+            className={cn(
+              'rounded-full px-2.5 py-1 text-micro font-medium transition-colors max-md:py-1.5',
+              cutaway === mode
+                ? 'bg-ink text-on-inverse'
+                : 'border border-line-strong bg-surface text-ink-2 hover:text-ink',
+            )}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
     </div>
   )
 }

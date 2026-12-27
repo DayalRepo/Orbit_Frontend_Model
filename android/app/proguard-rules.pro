@@ -1,5 +1,5 @@
 # Keep Capacitor plugins, JS bridge annotations, and Orbit MainActivity intact under R8
--keep class com.hallmark.orbit.** { *; }
+-keep class com.orbit.app.** { *; }
 -keep @com.getcapacitor.annotation.CapacitorPlugin class * { *; }
 -keepclassmembers class * {
     @com.getcapacitor.PluginMethod <methods>;

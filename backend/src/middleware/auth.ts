@@ -17,7 +17,7 @@ export async function loadAuthUser(db: D1Database, userId: string): Promise<Auth
   const row = await db
     .prepare(
       `SELECT id, company_id, org_id, name, initials, title, role, department,
-              phone_e164, email, units_label, avatar_key, is_demo_account
+              phone_e164, email, units_label, avatar_key, avatar_url, is_demo_account
        FROM users
        WHERE id = ? AND is_active = 1 AND deleted_at IS NULL
        LIMIT 1`,
@@ -36,6 +36,7 @@ export async function loadAuthUser(db: D1Database, userId: string): Promise<Auth
       email: string | null
       units_label: string | null
       avatar_key: string | null
+      avatar_url: string | null
       is_demo_account: number
     }>()
 
@@ -73,6 +74,7 @@ export async function loadAuthUser(db: D1Database, userId: string): Promise<Auth
     email: row.email,
     unitsLabel: row.units_label,
     avatarKey: row.avatar_key,
+    avatarUrl: row.avatar_url ?? null,
     isDemoAccount: row.is_demo_account === 1,
     projectIds,
     towerIds,
@@ -104,5 +106,6 @@ export async function requireAuth(c: Context<HonoAppEnv>, next: Next): Promise<R
   }
 
   c.set('auth', user)
+  c.set('sessionId', payload.sid)
   await next()
 }

@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import type { HonoAppEnv } from '../types'
 import { requireAuth } from '../middleware/auth'
-import { canAccessProject, canApprovePasses, canDeleteRecord } from '../lib/scope'
+import { canAccessProject, canApprovePasses, canDeleteRecord, generateSafeCode } from '../lib/scope'
 import { writeAuditLog } from '../lib/audit'
 
 export const passesRoutes = new Hono<HonoAppEnv>()
@@ -45,6 +45,9 @@ const updatePassSchema = createPassSchema.partial().extend({
 passesRoutes.get('/', async (c) => {
   const user = c.get('auth')
   const projectId = c.req.query('projectId')
+  if (projectId && !canAccessProject(user, projectId)) {
+    return c.json({ error: 'Forbidden', code: 'FORBIDDEN' }, 403)
+  }
   const rows = projectId
     ? await c.env.DB.prepare(
         `SELECT * FROM material_passes WHERE project_id = ? AND deleted_at IS NULL ORDER BY created_at DESC`,
@@ -76,15 +79,16 @@ passesRoutes.post('/', async (c) => {
 
   const id = `pass-${crypto.randomUUID().slice(0, 8)}`
   const prefix = d.passType === 'need_pass' ? 'NEED' : d.passType.startsWith('gate') ? 'GATE' : 'PASS'
-  const passCode = `${prefix}-${Math.floor(4000 + Math.random() * 5900)}`
+  const passCode = generateSafeCode(prefix)
+  const boqIds = d.items.map((it) => it.itemId).filter(Boolean)
 
   const stmts: D1PreparedStatement[] = [
     c.env.DB.prepare(
       `INSERT INTO material_passes (
         id, pass_code, project_id, unit_id, zone_id, pass_type, title, description, urgency, status,
-        linked_delay_issue_id, linked_store_request_id, items_json, requested_by_id, needed_by,
+        linked_delay_issue_id, linked_store_request_id, items_json, boq_item_ids_json, requested_by_id, needed_by,
         taken_by_name, taken_by_phone, vehicle_number, security_gate_note
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_approval', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_approval', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(
       id,
       passCode,
@@ -98,6 +102,7 @@ passesRoutes.post('/', async (c) => {
       d.linkedDelayIssueId ?? null,
       d.linkedStoreRequestId ?? null,
       JSON.stringify(d.items),
+      boqIds.length ? JSON.stringify(boqIds) : null,
       actor.id,
       d.neededBy,
       d.takenByName.trim(),
@@ -143,6 +148,12 @@ passesRoutes.patch('/:id', async (c) => {
   const d = parsed.data
   const nextStatus = d.status ?? String(existing.status)
 
+  // Prevent non-approvers from editing already issued/gate-verified passes
+  const lockedStates = new Set(['issued', 'gate_verified', 'completed'])
+  if (lockedStates.has(String(existing.status)) && !canApprovePasses(actor.role)) {
+    return c.json({ error: 'Only Stores, PM, Purchase, or Executive can modify an issued pass.', code: 'FORBIDDEN' }, 403)
+  }
+
   if (
     (nextStatus === 'approved' || nextStatus === 'issued' || nextStatus === 'gate_verified') &&
     nextStatus !== existing.status &&
@@ -162,13 +173,16 @@ passesRoutes.patch('/:id', async (c) => {
       ? now
       : (existing.gate_verified_at as string | null)
 
+  const effectiveItems = d.items ?? safeParseJson<Array<{ itemId?: string; qty: number }>>(existing.items_json, [])
+  const boqIds = effectiveItems.map((it) => it.itemId).filter(Boolean)
+
   const stmts: D1PreparedStatement[] = [
     c.env.DB.prepare(
       `UPDATE material_passes
        SET pass_type = ?, title = ?, description = ?, urgency = ?, status = ?, unit_id = ?, zone_id = ?,
-           linked_delay_issue_id = ?, items_json = ?, needed_by = ?, taken_by_name = ?, taken_by_phone = ?,
-           vehicle_number = ?, security_gate_note = ?, void_reason = ?, approved_by_id = ?, issued_by_id = ?,
-           issued_at = ?, gate_verified_at = ?
+           linked_delay_issue_id = ?, items_json = ?, boq_item_ids_json = ?, needed_by = ?, taken_by_name = ?,
+           taken_by_phone = ?, vehicle_number = ?, security_gate_note = ?, void_reason = ?, approved_by_id = ?,
+           issued_by_id = ?, issued_at = ?, gate_verified_at = ?
        WHERE id = ?`,
     ).bind(
       d.passType ?? existing.pass_type,
@@ -180,6 +194,7 @@ passesRoutes.patch('/:id', async (c) => {
       d.zoneId !== undefined ? d.zoneId : existing.zone_id,
       d.linkedDelayIssueId !== undefined ? d.linkedDelayIssueId : existing.linked_delay_issue_id,
       d.items ? JSON.stringify(d.items) : existing.items_json,
+      boqIds.length ? JSON.stringify(boqIds) : existing.boq_item_ids_json,
       d.neededBy ?? existing.needed_by,
       d.takenByName !== undefined ? d.takenByName.trim() : existing.taken_by_name,
       d.takenByPhone !== undefined ? d.takenByPhone : existing.taken_by_phone,
@@ -201,7 +216,7 @@ passesRoutes.patch('/:id', async (c) => {
     if (linkedDelayId) {
       stmts.push(
         c.env.DB.prepare(
-          `UPDATE issues SET status = 'resolved', resolved_at = ? WHERE id = ? AND status != 'resolved'`,
+          `UPDATE issues SET status = 'resolved', resolved_at = COALESCE(resolved_at, ?) WHERE id = ? AND status != 'resolved'`,
         ).bind(now, linkedDelayId),
       )
     }
@@ -212,6 +227,31 @@ passesRoutes.patch('/:id', async (c) => {
            WHERE unit_id = ? AND status = 'waiting'`,
         ).bind(now, linkedUnitId),
       )
+    }
+    // Create an audit issue_note for each BOQ-linked material item on first issue
+    if (existing.status !== 'issued' && existing.status !== 'completed') {
+      for (const item of effectiveItems) {
+        if (item.itemId) {
+          stmts.push(
+            c.env.DB.prepare(
+              `INSERT OR IGNORE INTO issue_notes (id, code, project_id, pass_id, item_id, qty, unit_id, engineer_id, issued_by_id, taken_by, at)
+               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+            ).bind(
+              `min-${crypto.randomUUID().slice(0, 8)}`,
+              generateSafeCode('MIN'),
+              String(existing.project_id),
+              id,
+              item.itemId,
+              item.qty,
+              linkedUnitId,
+              String(existing.requested_by_id),
+              actor.id,
+              String(d.takenByName ?? existing.taken_by_name ?? actor.name),
+              now,
+            ),
+          )
+        }
+      }
     }
   }
 
@@ -237,7 +277,13 @@ passesRoutes.delete('/:id', async (c) => {
     .bind(id)
     .first<Record<string, unknown>>()
   if (!existing) return c.json({ error: 'Material pass not found', code: 'NOT_FOUND' }, 404)
-  if (!canDeleteRecord(actor, String(existing.requested_by_id)) && !canApprovePasses(actor.role)) {
+  if (!canAccessProject(actor, String(existing.project_id))) {
+    return c.json({ error: 'Forbidden', code: 'FORBIDDEN' }, 403)
+  }
+  if (
+    !canDeleteRecord(actor, String(existing.requested_by_id), String(existing.project_id)) &&
+    !canApprovePasses(actor.role)
+  ) {
     return c.json({ error: 'Not allowed to delete this material pass', code: 'FORBIDDEN' }, 403)
   }
 

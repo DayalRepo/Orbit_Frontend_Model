@@ -4,9 +4,10 @@ export type ISODate = string
 /** Full ISO timestamp */
 export type ISOTime = string
 
-export type PersonaId = 'executive' | 'project_manager' | 'site_engineer' | 'qc' | 'stores'
+export type PersonaId = 'executive' | 'project_lead' | 'project_manager' | 'site_engineer' | 'qc' | 'safety' | 'stores'
 export type RoleKey =
   | 'executive'
+  | 'project_lead'
   | 'project_manager'
   | 'site_engineer'
   | 'qc'
@@ -54,6 +55,9 @@ export interface Company {
   id: ID
   name: string
   city: string
+  slug?: string
+  status?: 'active' | 'trial' | 'suspended'
+  planTier?: string
 }
 
 export interface User {
@@ -677,9 +681,44 @@ export interface DB {
   materialPasses?: MaterialPass[]
   /** First-class Invoices & Contractor RA Bills (finance-gated) */
   invoices?: Invoice[]
+  /** First-class Safety Inspections, Permits-to-Work (PTW) & Toolbox Talks */
+  safetyInspections?: SafetyInspection[]
   /** Unified R2/local attachments (images, videos, documents) with descriptions */
   mediaAttachments?: MediaAttachment[]
   counters: Record<string, number>
+}
+
+export type SafetyInspectionKind = 'inspection' | 'ptw' | 'toolbox_talk' | 'hazard_audit'
+export type SafetyInspectionStatus = 'open' | 'active' | 'action_required' | 'closed' | 'revoked'
+
+export interface SafetyCheckItem {
+  label: string
+  result?: 'ok' | 'fault' | 'na'
+  note?: string
+}
+
+export interface SafetyInspection {
+  id: ID
+  code: string
+  projectId: ID
+  unitId?: ID
+  kind: SafetyInspectionKind
+  title: string
+  location: string
+  status: SafetyInspectionStatus
+  severity: Priority
+  permitType?: string
+  permitValidUntil?: string
+  attendeesCount: number
+  checklist: SafetyCheckItem[]
+  notes: string
+  photos: Photo[]
+  conductedById: ID
+  assignedToId?: ID
+  linkedIssueId?: ID
+  linkedNcrId?: ID
+  createdAt: ISOTime
+  updatedAt?: ISOTime
 }
 
 export type MediaType = 'image' | 'video' | 'document'
@@ -1051,15 +1090,19 @@ export interface MaterialUse {
 
 export type ReturnStatus = 'pending' | 'received'
 
-/** Leftover material sent back to the store; the store checks it in */
+/** Leftover material sent back to the store from a villa/unit, task, or issue; the store checks it in */
 export interface MaterialReturn {
   id: ID
   code: string
   projectId: ID
   itemId: ID
   unitId?: ID
+  linkedTaskId?: ID
+  linkedIssueId?: ID
   engineerId: ID
   qty: number
+  reason?: string
+  conditionNote?: string
   status: ReturnStatus
   receivedQty?: number
   receivedById?: ID

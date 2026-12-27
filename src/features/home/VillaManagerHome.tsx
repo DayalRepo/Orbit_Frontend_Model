@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { ArrowRight, CalendarX2, ShieldAlert, Truck } from 'lucide-react'
+import { ArrowRight, CalendarX2, ChevronRight, ShieldAlert, Truck } from 'lucide-react'
 import { Link, useNavigate } from 'react-router-dom'
 import { Button } from '@/components/ui/controls'
 import { Empty, Panel, Section } from '@/components/ui/display'
@@ -32,7 +32,7 @@ function ActionRow({ icon, title, detail, action }: { icon: React.ReactNode; tit
     <div className="flex items-start gap-3 border-b border-line px-3.5 py-3 last:border-b-0 sm:items-center sm:px-4">
       <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-control bg-subtle text-ink-2 sm:mt-0">{icon}</span>
       <span className="min-w-0 flex-1">
-        <span className="line-clamp-2 text-body font-medium leading-snug">{title}</span>
+        <span className="line-clamp-2 text-[14px] font-semibold leading-snug text-ink">{title}</span>
         <span className="mt-0.5 line-clamp-2 text-meta leading-snug text-ink-2">{detail}</span>
       </span>
       <span className="shrink-0">{action}</span>
@@ -104,10 +104,14 @@ export function VillaManagerHome({ scope, project }: { scope: Scope; project: Pr
   ] as Piece[][]
 
   return (
-    <div className="mx-auto flex w-full max-w-[820px] flex-col gap-8 px-4 py-4 md:px-8 md:py-8">
+    <div className="mx-auto flex w-full max-w-[820px] flex-col gap-7 px-4 py-4 md:px-8 md:py-8">
       <div data-tour="pm-summary"><DaySummary sentences={sentences} /></div>
 
-      <Section tour="pm-needs" title="Needs you" action={mine.length > 5 ? <Link to="/work" className="text-label font-medium text-tint hover:underline">See all {mine.length}</Link> : undefined}>
+      <Section
+        tour="pm-needs"
+        title={needs ? `Needs you · ${needs}` : 'Needs you'}
+        action={mine.length > 5 ? <Link to="/work" className="inline-flex min-h-8 items-center gap-0.5 rounded-control px-1.5 text-label font-semibold text-tint hover:bg-tint-soft">See all {mine.length}<ChevronRight size={15} /></Link> : undefined}
+      >
         <Panel>
           {needs === 0 && <Empty text="Nothing is waiting for you." illustration={<AllClearDoodle width={96} />} />}
           {mine.slice(0, 5).map((i) => <AgendaRow key={i.ref.id} item={i} />)}

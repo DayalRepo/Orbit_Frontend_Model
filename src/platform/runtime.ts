@@ -64,12 +64,11 @@ export function initPlatformRuntime(onDeepLink?: (url: string) => void): void {
 
   if (!isNativePlatform()) return
 
-  // StatusBar setup
+  // StatusBar setup (Android 15+ edge-to-edge insets are handled cleanly in MainActivity.java;
+  // do NOT force setOverlaysWebView({ overlay: false }) on Android, which fights WindowInsetsCompat
+  // and shifts bottom navigation touch targets)
   void (async () => {
     try {
-      if (platform === 'android') {
-        await StatusBar.setOverlaysWebView({ overlay: false })
-      }
       const isDark = document.documentElement.dataset.theme === 'dark'
       await syncStatusBarTheme(isDark)
     } catch (err) {
@@ -101,9 +100,14 @@ export function initPlatformRuntime(onDeepLink?: (url: string) => void): void {
       if (url) onDeepLink(url)
     }).catch(() => {})
   }
+}
 
-  // Hide native splash screen once React has mounted
+/** Hides the native splash screen once the first React frame has painted. */
+export function hideNativeSplash(): void {
+  if (!isNativePlatform()) return
   requestAnimationFrame(() => {
-    void SplashScreen.hide().catch(() => {})
+    requestAnimationFrame(() => {
+      void SplashScreen.hide({ fadeOutDuration: 180 }).catch(() => {})
+    })
   })
 }

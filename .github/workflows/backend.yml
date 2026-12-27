@@ -14,6 +14,13 @@ on:
       - 'docker-compose.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: backend-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   verify-and-docker:
     name: Test, Docker Build & Live Container Integration
@@ -26,10 +33,12 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: backend/package-lock.json
 
       - name: Install backend dependencies
         working-directory: backend
-        run: npm install --no-audit --no-fund
+        run: npm ci
 
       - name: Typecheck & Unit/Runtime Tests
         working-directory: backend
@@ -40,13 +49,20 @@ jobs:
       - name: Build & start Docker container
         run: |
           docker compose up -d --build
-          for i in $(seq 1 25); do
+          healthy=false
+          for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:8787/v1/health; then
               echo "Container healthy"
+              healthy=true
               break
             fi
             sleep 2
           done
+          if [ "$healthy" != "true" ]; then
+            echo "Docker API failed to become healthy"
+            docker compose logs --tail=80
+            exit 1
+          fi
 
       - name: Run live HTTP integration suite against Docker
         working-directory: backend
@@ -62,6 +78,7 @@ jobs:
     name: Deploy to Cloudflare Workers & D1
     needs: verify-and-docker
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    environment: production
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -71,6 +88,8 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: '24'
+          cache: 'npm'
+          cache-dependency-path: backend/package-lock.json
 
       - name: Check Cloudflare credentials
         id: cf
@@ -86,7 +105,7 @@ jobs:
       - name: Install backend dependencies
         if: steps.cf.outputs.configured == 'true'
         working-directory: backend
-        run: npm install --no-audit --no-fund
+        run: npm ci
 
       - name: Apply D1 remote migrations
         if: steps.cf.outputs.configured == 'true' && secrets.CLOUDFLARE_D1_DATABASE_ID != ''
@@ -105,3 +124,10 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           D1_DATABASE_ID: ${{ secrets.CLOUDFLARE_D1_DATABASE_ID }}
         run: npx cf deploy
+
+      - name: Post-deploy production health smoke check
+        if: steps.cf.outputs.configured == 'true'
+        run: |
+          API_URL="${{ vars.VITE_API_BASE_URL || 'https://orbit-api.orbit-hallmark-prod.workers.dev' }}"
+          curl -fsS "${API_URL}/v1/health" | grep -q '"status":"ok"'
+          echo "Production health verified at ${API_URL}/v1/health"

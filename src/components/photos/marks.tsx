@@ -30,7 +30,7 @@ function shape(m: PhotoMark, h: number, n: number, sw: number) {
   const badge = (x: number, y: number, r = sw * 3.4) => (
     <g key="b">
       <circle cx={x} cy={y} r={r} fill={c} stroke="#fff" strokeWidth={sw * 0.55} />
-      <text x={x} y={y} dy="0.36em" textAnchor="middle" fontSize={r * 1.15} fontWeight={700} fill={m.colour === 'yellow' ? '#1b1a18' : '#fff'} fontFamily="Inter, system-ui, sans-serif">{n}</text>
+      <text x={x} y={y} dy="0.36em" textAnchor="middle" fontSize={r * 1.15} fontWeight={600} fill={m.colour === 'yellow' ? '#1b1a18' : '#fff'} fontFamily="Inter, system-ui, sans-serif">{n}</text>
     </g>
   )
   const halo = { stroke: 'rgba(0,0,0,.35)', strokeWidth: sw * 1.8, fill: 'none', strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const }
@@ -38,7 +38,7 @@ function shape(m: PhotoMark, h: number, n: number, sw: number) {
   if (m.tool === 'pin') {
     const [x, y] = P[0]
     const r = sw * 4.2
-    return <g>{<path d={`M${x} ${y} l${-r * 0.7} ${-r * 1.3} a${r} ${r} 0 1 1 ${r * 1.4} 0 z`} fill={c} stroke="#fff" strokeWidth={sw * 0.5} />}<text x={x} y={y - r * 1.9} dy="0.36em" textAnchor="middle" fontSize={r * 1.05} fontWeight={700} fill={m.colour === 'yellow' ? '#1b1a18' : '#fff'} fontFamily="Inter, system-ui, sans-serif">{n}</text></g>
+    return <g>{<path d={`M${x} ${y} l${-r * 0.7} ${-r * 1.3} a${r} ${r} 0 1 1 ${r * 1.4} 0 z`} fill={c} stroke="#fff" strokeWidth={sw * 0.5} />}<text x={x} y={y - r * 1.9} dy="0.36em" textAnchor="middle" fontSize={r * 1.05} fontWeight={600} fill={m.colour === 'yellow' ? '#1b1a18' : '#fff'} fontFamily="Inter, system-ui, sans-serif">{n}</text></g>
   }
   if (m.tool === 'arrow' && P.length >= 2) {
     const [[x1, y1], [x2, y2]] = P
@@ -217,7 +217,7 @@ export function PhotoMarkup({ photo, me, onSave, onClose }: { photo: Photo; me: 
         <ol className="min-h-0 flex-1 overflow-y-auto px-3 pb-2">
           {marks.map((m, i) => (
             <li key={m.id} onClick={() => setSelected(m.id)} className={cn('mb-2 flex gap-2 rounded-[10px] p-2 transition-colors', selected === m.id ? 'bg-white/10' : 'hover:bg-white/5')}>
-              <span className="mt-1 flex size-6 shrink-0 items-center justify-center rounded-full text-micro font-bold" style={{ background: MARK_HEX[m.colour], color: m.colour === 'yellow' ? '#1b1a18' : '#fff' }}>{i + 1}</span>
+              <span className="mt-1 flex size-6 shrink-0 items-center justify-center rounded-full text-micro font-semibold" style={{ background: MARK_HEX[m.colour], color: m.colour === 'yellow' ? '#1b1a18' : '#fff' }}>{i + 1}</span>
               <textarea
                 ref={(el) => { if (el) inputs.current.set(m.id, el); else inputs.current.delete(m.id) }}
                 rows={2}

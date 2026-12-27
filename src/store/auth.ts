@@ -6,6 +6,7 @@ import { env } from '@/services/env'
 import { getPlatform } from '@/platform/runtime'
 import { createOrbitStorage } from '@/platform/storage'
 import { useOrbit } from '@/store/useOrbitStore'
+import { isRoleActive } from '@/config/roles'
 import type { PersonaId, RoleKey, User } from '@/types'
 
 const AUTH_STORAGE_KEY = 'orbit-auth-v1'
@@ -20,8 +21,10 @@ export function normalizePhoneE164(raw: string): string | null {
 
 export function roleToPersona(role: RoleKey): PersonaId {
   if (role === 'executive' || role === 'procurement' || role === 'commercial') return 'executive'
-  if (role === 'project_manager' || role === 'package_manager' || role === 'safety') return 'project_manager'
+  if (role === 'project_lead') return 'project_lead'
+  if (role === 'project_manager' || role === 'package_manager') return 'project_manager'
   if (role === 'qc' || role === 'survey') return 'qc'
+  if (role === 'safety') return 'safety'
   if (role === 'stores') return 'stores'
   return 'site_engineer'
 }
@@ -96,6 +99,12 @@ export const useAuth = create<AuthState>()(
           return {
             ok: false,
             error: 'This mobile number is not onboarded yet. Ask your admin to add your number in Team & Orgs.',
+          }
+        }
+        if (!isRoleActive(matched.role)) {
+          return {
+            ok: false,
+            error: 'This role is scheduled for Phase 2 rollout and is currently paused.',
           }
         }
 

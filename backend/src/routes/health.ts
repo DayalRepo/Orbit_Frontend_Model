@@ -8,7 +8,7 @@ healthRoutes.get('/', async (c) => {
     d1: 'error',
     kv: 'error',
     r2: 'fallback_d1_blobs',
-    redis: c.env.REDIS_URL || c.env.REDIS_REST_URL ? 'configured' : 'edge_kv',
+    redis: c.env.REDIS_URL ? 'configured' : 'edge_kv',
   }
 
   let tableCount = 0

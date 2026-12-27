@@ -5,6 +5,8 @@ import { Avatar, Empty } from '@/components/ui/display'
 import { CATEGORY_GLYPH, FileIcon, FolderIcon } from '@/components/ui/file-icons'
 import { useRecord } from '@/components/records/useRecord'
 import { useOrbit } from '@/store/useOrbitStore'
+import { apiUploadMedia } from '@/services/apiClient'
+import { env } from '@/services/env'
 import { toast } from '@/store/ui'
 import { todayIST } from '@/data/clock'
 import { cn, daysBetween, fileSize, fmtDate, toISTDate } from '@/utils/format'
@@ -183,21 +185,33 @@ export function FilesBrowser({ project, data, scope }: { project: Project; data:
   // Folders open on one click. Files select first when there is a preview to show them in.
   const pick = (e: Entry) => (e.type === 'file' && hasPreview ? setSelectedId(e.id) : openEntry(e))
   const save = (d: OrbitDocument) => {
-    downloadDocument(d, scope.db)
-    toast('Demo file saved')
+    void downloadDocument(d, scope.db)
+    toast('File download started')
   }
 
   const addFiles = (list: File[]) => {
-    list.forEach((f) =>
-      addDocument({
+    if (!list.length) return
+    list.forEach((f) => {
+      const cat = category ?? (f.type.startsWith('image/') ? 'Photo' : 'Other')
+      const doc = addDocument({
         name: f.name,
         size: f.size,
-        category: category ?? (f.type.startsWith('image/') ? 'Photo' : 'Other'),
+        category: cat,
         projectId: project.id,
         towerId: tower?.id ?? scope.user.towerIds?.[0],
-      }),
-    )
-    if (list.length) toast(list.length === 1 ? `Added ${list[0].name}` : `Added ${list.length} files`)
+      })
+      if (env.dataMode === 'api' && env.apiBaseUrl) {
+        const fd = new FormData()
+        fd.append('file', f)
+        fd.append('entityKind', 'document')
+        fd.append('entityId', doc.id)
+        fd.append('projectId', project.id)
+        fd.append('title', f.name)
+        fd.append('category', cat)
+        void apiUploadMedia(fd).catch(() => {})
+      }
+    })
+    toast(list.length === 1 ? `Added ${list[0].name}` : `Added ${list.length} files`)
   }
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {

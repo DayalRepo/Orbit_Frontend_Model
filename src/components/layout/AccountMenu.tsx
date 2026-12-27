@@ -4,7 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import { Avatar } from '@/components/ui/display'
 import { MenuItem, Popover } from '@/components/ui/overlays'
 import { useAuth } from '@/store/auth'
-import { useCurrentUser } from '@/store/useOrbitStore'
+import { useCurrentUser, useOrbit } from '@/store/useOrbitStore'
 import { toast } from '@/store/ui'
 import { useTheme, type ThemePref } from '@/store/theme'
 import { useShell } from '@/store/shell'
@@ -20,6 +20,7 @@ export function AccountMenu({
   trigger: (props: { onClick: () => void; 'aria-expanded': boolean; 'aria-haspopup': true }) => ReactNode
 }) {
   const current = useCurrentUser()
+  const company = useOrbit((s) => s.db.company)
   const logout = useAuth((s) => s.logout)
   const nav = useNavigate()
   const canAdmin = current.role === 'executive' || current.role === 'project_manager'
@@ -32,7 +33,7 @@ export function AccountMenu({
             <Avatar user={current} size="xl" />
             <div className="min-w-0">
               <p className="text-label font-semibold leading-snug text-ink">{current.name}</p>
-              <p className="text-meta leading-snug text-ink-2">{current.title}, Hallmark Residences</p>
+              <p className="text-meta leading-snug text-ink-2">{current.title}{company.name ? `, ${company.name}` : ''}</p>
               {(current.phoneE164 || current.phone) && (
                 <p className="mt-0.5 font-code text-micro text-ink-3">{current.phoneE164 || current.phone}</p>
               )}

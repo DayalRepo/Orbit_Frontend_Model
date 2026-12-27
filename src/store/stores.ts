@@ -1,6 +1,7 @@
 import { addDays, nowISO, todayIST } from '@/data/clock'
 import type { Approval, BOQItem, DB, ID, ReconLine, ReconStatus, Reconciliation, StorePOLine, Unit } from '@/types'
 import { fmtDate, inr, num } from '@/utils/format'
+import { syncMutation } from '@/services/backendSync'
 
 /**
  * Site stores, the RealX replacement. Every rule that holds a quantity to the BOQ lives here.
@@ -78,6 +79,10 @@ export function raiseRequest(db: DB, actor: ID, input: { projectId: ID; itemId: 
   const unit = db.units.find((u) => u.id === input.unitId)
   storekeepers(db, input.projectId).forEach((s) => ping(db, actor, s.id, 'Material asked for', `${r.code}: ${fmtQty(r.qty, item.unit)} of ${item.name}${unit ? ` for ${unit.name}` : ''}`, input.projectId))
   log(db, input.projectId, actor, `asked the store for ${fmtQty(r.qty, item.unit)} of ${item.name}${unit ? ` for ${unit.name}` : ''} (${r.code})`)
+  void syncMutation('POST', '/v1/stores/requests', {
+    projectId: input.projectId, itemId: input.itemId, qty: input.qty, unitId: input.unitId ?? null,
+    stageId: input.stageId ?? null, neededBy: input.neededBy, note: input.note ?? null,
+  }, 'store_request.create', { id: r.id, code: r.code, ...input })
   return r.code
 }
 
@@ -99,6 +104,11 @@ export function issueAgainst(db: DB, actor: ID, requestId: ID, qty: number, take
   const unit = db.units.find((u) => u.id === r.unitId)
   ping(db, actor, r.requestedById, r.status === 'issued' ? 'Material issued' : 'Part of material issued', `${n.code}: ${fmtQty(give, item.unit)} of ${item.name}${unit ? ` for ${unit.name}` : ''}`, r.projectId)
   log(db, r.projectId, actor, `issued ${fmtQty(give, item.unit)} of ${item.name}${unit ? ` for ${unit.name}` : ''} (${n.code})`)
+  void syncMutation('POST', '/v1/stores/issue-notes', {
+    projectId: r.projectId, requestId: r.id, itemId: r.itemId, qty: give, unitId: r.unitId ?? null,
+    stageId: r.stageId ?? null, contractorId: stage?.contractorId ?? null, engineerId: r.requestedById,
+    takenBy: takenBy || 'Site',
+  }, 'issue_note.create', { id: n.id, code: n.code, projectId: r.projectId, requestId: r.id, itemId: r.itemId, qty: give, takenBy: takenBy || 'Site' })
   return n.code
 }
 
@@ -108,6 +118,7 @@ export function rejectRequest(db: DB, actor: ID, requestId: ID, note: string) {
   r.status = 'rejected'
   r.rejectNote = note || undefined
   ping(db, actor, r.requestedById, 'Material request turned down', `${r.code}${note ? `: ${note}` : ''}`, r.projectId)
+  void syncMutation('PATCH', `/v1/stores/requests/${encodeURIComponent(requestId)}`, { status: 'rejected', rejectNote: note || null }, 'store_request.update', { id: requestId, status: 'rejected' })
 }
 
 /* ── Indents to the project manager: only up to what the BOQ has left ── */
@@ -123,6 +134,9 @@ export function raiseIndent(db: DB, actor: ID, input: { projectId: ID; itemId: I
   const pm = db.projects.find((p) => p.id === input.projectId)?.pmId
   if (pm) ping(db, actor, pm, 'Indent from the store: make a PO', `${i.code}: ${fmtQty(i.qty, item.unit)} of ${item.name}`, input.projectId)
   log(db, input.projectId, actor, `sent ${i.code} to the project manager for ${fmtQty(i.qty, item.unit)} of ${item.name}`)
+  void syncMutation('POST', '/v1/stores/indents', {
+    projectId: input.projectId, itemId: input.itemId, qty: input.qty, neededBy: input.neededBy, reason: input.reason,
+  }, 'indent.create', { id: i.id, code: i.code, ...input })
   return i.code
 }
 
@@ -131,6 +145,7 @@ export function rejectIndent(db: DB, actor: ID, indentId: ID) {
   if (!i || i.status !== 'pending') return
   i.status = 'rejected'
   ping(db, actor, i.raisedById, 'Indent turned down', i.code, i.projectId)
+  void syncMutation('PATCH', `/v1/stores/indents/${encodeURIComponent(indentId)}`, { status: 'rejected' }, 'indent.update', { id: indentId, status: 'rejected' })
 }
 
 /* ── Purchase orders: the project manager makes them from indents, head office approves ── */
@@ -164,6 +179,10 @@ export function createStorePO(db: DB, actor: ID, input: { projectId: ID; vendorI
   po.approvalId = approval.id
   ping(db, actor, approval.approverId, 'Order to approve', `${po.code}, ${inr(total)}`, input.projectId, 'approval')
   log(db, input.projectId, actor, `made ${po.code} with ${vendor} for ${inr(total)}`)
+  void syncMutation('POST', '/v1/stores/purchase-orders', {
+    projectId: input.projectId, vendorId: input.vendorId, poScope: 'store', lines: input.lines,
+    totalInr: Math.round(total), deliveryDate: input.deliveryBy, indentIds: input.indentIds,
+  }, 'store_po.create', { id: po.id, code: po.code, ...input, totalInr: Math.round(total) })
   return po.code
 }
 
@@ -200,6 +219,7 @@ export function decideStorePO(db: DB, actor: ID, poId: ID, decision: 'approved' 
     project.money.committed += po.lines.reduce((s, l) => s + l.qty * l.rate, 0)
   }
   syncStorePO(db, actor, poId, decision)
+  void syncMutation('PATCH', `/v1/stores/purchase-orders/${encodeURIComponent(poId)}/decide`, { decision }, 'store_po.decide', { id: poId, decision })
 }
 
 /* ── Goods receipt at the gate ── */
@@ -230,6 +250,9 @@ export function receiveGoods(db: DB, actor: ID, input: { poId: ID; lines: { item
   const item = db.boq.find((b) => b.id === lines[0].itemId)!
   waiting.forEach((u) => ping(db, actor, u, 'Material came in', `${item.name}: ${fmtQty(lines[0].accepted, item.unit)} at the store`, po.projectId, 'delivery'))
   log(db, po.projectId, actor, `received ${g.code} against ${po.code}`)
+  void syncMutation('POST', '/v1/stores/grns', {
+    projectId: po.projectId, poId: po.id, lines, challan: input.challan, vehicle: input.vehicle ?? null, note: input.note ?? null,
+  }, 'grn.create', { id: g.id, code: g.code, projectId: po.projectId, poId: po.id, lines, challan: input.challan })
   return g.code
 }
 
@@ -326,6 +349,7 @@ export function saveReconciliation(db: DB, actor: ID, projectId: ID, contractorI
   db.reconciliations.unshift(r)
   const org = db.orgs.find((o) => o.id === contractorId)
   log(db, projectId, actor, `made ${r.code} for ${org?.name}`)
+  void syncMutation('POST', '/v1/stores/reconciliations', { projectId, contractorId, asOf: r.asOf, lines, status: 'draft' }, 'reconciliation.save', { id: r.id, projectId, contractorId })
   return r.code
 }
 
@@ -353,4 +377,5 @@ export function moveReconciliation(db: DB, actor: ID, id: ID, to: ReconStatus, n
     db.users.filter((u) => u.role === 'commercial').forEach((u) => ping(db, actor, u.id, 'Recovery to deduct from the next bill', `${org?.name}: ${inr(total)} (${r.code})`, r.projectId, 'approval'))
   }
   log(db, r.projectId, actor, `${RECON_TEXT[to].toLowerCase()} for ${r.code}`)
+  void syncMutation('PATCH', `/v1/stores/reconciliations/${encodeURIComponent(id)}`, { status: to, note }, 'reconciliation.move', { id, status: to, note })
 }

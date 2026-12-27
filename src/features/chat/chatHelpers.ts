@@ -1,5 +1,6 @@
 import { apiRequest } from '@/services/apiClient'
 import { env } from '@/services/env'
+import { enqueueMutation } from '@/services/syncQueue'
 import { projectImage, projectImagePosition, stock, type StockName } from '@/data/stock'
 import type { Attachment, Conversation, ID, RecordRef, User } from '@/types'
 
@@ -46,7 +47,7 @@ export function senderNameTone(name = '?'): string {
   return NAME_TONES[hash % NAME_TONES.length]
 }
 
-// Background sync helpers to Cloudflare Worker / Docker API (optimistic UI stays instant offline)
+// Background sync helpers to Cloudflare Worker / Docker API with offline outbox fallback
 export function syncCreateConversation(input: {
   kind: Conversation['kind']
   name: string
@@ -61,23 +62,33 @@ export function syncCreateConversation(input: {
   }).catch(() => {})
 }
 
-export function syncSendMessage(input: {
+export async function syncSendMessage(input: {
   conversationId: ID
   body: string
   replyToId?: ID
   attachments?: Attachment[]
   links?: RecordRef[]
-}) {
-  if (env.dataMode !== 'api' || !env.apiBaseUrl) return
-  void apiRequest(`/v1/chat/conversations/${encodeURIComponent(input.conversationId)}/messages`, {
-    method: 'POST',
-    body: JSON.stringify({
-      body: input.body,
-      replyToId: input.replyToId ?? null,
-      attachments: input.attachments ?? [],
-      links: input.links ?? [],
-    }),
-  }).catch(() => {})
+}): Promise<string | null> {
+  if (env.dataMode !== 'api' || !env.apiBaseUrl) return null
+  const payload = {
+    body: input.body,
+    replyToId: input.replyToId ?? null,
+    attachments: input.attachments ?? [],
+    links: input.links ?? [],
+  }
+  try {
+    const res = await apiRequest<{ message?: { id?: string } }>(
+      `/v1/chat/conversations/${encodeURIComponent(input.conversationId)}/messages`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    )
+    return res?.message?.id ?? null
+  } catch {
+    await enqueueMutation('message.send', { conversationId: input.conversationId, ...payload })
+    return null
+  }
 }
 
 export function syncEditMessage(id: ID, body: string) {
@@ -85,14 +96,18 @@ export function syncEditMessage(id: ID, body: string) {
   void apiRequest(`/v1/chat/messages/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     body: JSON.stringify({ body }),
-  }).catch(() => {})
+  }).catch(() => {
+    void enqueueMutation('message.edit', { id, body })
+  })
 }
 
 export function syncDeleteMessage(id: ID) {
   if (env.dataMode !== 'api' || !env.apiBaseUrl) return
   void apiRequest(`/v1/chat/messages/${encodeURIComponent(id)}`, {
     method: 'DELETE',
-  }).catch(() => {})
+  }).catch(() => {
+    void enqueueMutation('message.delete', { id })
+  })
 }
 
 export function syncMarkRead(conversationId: ID) {

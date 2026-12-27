@@ -26,6 +26,8 @@ const STATUS_TONE: Record<InvoiceStatus, 'neutral' | 'warn' | 'tint' | 'ok' | 'b
 export function InvoicesSection({ projectId, scope }: { projectId: ID; scope: Scope }) {
   const invoices = useOrbit((s) => s.db.invoices)
   const orgs = useOrbit((s) => s.db.orgs)
+  const purchaseOrders = useOrbit((s) => s.db.purchaseOrders)
+  const reconciliations = useOrbit((s) => s.db.reconciliations)
   const createInvoice = useOrbit((s) => s.createInvoice)
   const updateInvoice = useOrbit((s) => s.updateInvoice)
   const deleteInvoice = useOrbit((s) => s.deleteInvoice)
@@ -104,16 +106,27 @@ export function InvoicesSection({ projectId, scope }: { projectId: ID; scope: Sc
 
                 <div className="flex shrink-0 flex-col items-end gap-2">
                   <p className="font-code text-section font-semibold text-ink">{inr(inv.netPayableInr)}</p>
-                  <div className="flex items-center gap-1">
+                  <div className="flex flex-wrap items-center gap-1">
                     {inv.status === 'submitted' && (
                       <Button
                         size="sm"
                         onClick={() => {
                           updateInvoice(inv.id, { status: 'pm_verified' })
-                          toast(`${inv.invoiceCode} verified`)
+                          toast(`${inv.invoiceCode} PM verified`)
                         }}
                       >
                         Verify
+                      </Button>
+                    )}
+                    {inv.status === 'pm_verified' && (
+                      <Button
+                        size="sm"
+                        onClick={() => {
+                          updateInvoice(inv.id, { status: 'commercial_checked' })
+                          toast(`${inv.invoiceCode} commercially checked`)
+                        }}
+                      >
+                        Commercial check
                       </Button>
                     )}
                     {(inv.status === 'pm_verified' || inv.status === 'commercial_checked') && (
@@ -129,6 +142,18 @@ export function InvoicesSection({ projectId, scope }: { projectId: ID; scope: Sc
                         Approve
                       </Button>
                     )}
+                    {inv.status === 'rework_requested' && (
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={() => {
+                          updateInvoice(inv.id, { status: 'submitted', decisionNote: undefined })
+                          toast(`${inv.invoiceCode} resubmitted for verification`)
+                        }}
+                      >
+                        Resubmit
+                      </Button>
+                    )}
                     {inv.status === 'approved' && (
                       <Button
                         size="sm"
@@ -141,7 +166,7 @@ export function InvoicesSection({ projectId, scope }: { projectId: ID; scope: Sc
                         Mark paid
                       </Button>
                     )}
-                    {inv.status === 'submitted' && (
+                    {(inv.status === 'submitted' || inv.status === 'pm_verified' || inv.status === 'commercial_checked') && (
                       <IconButton
                         label="Request rework"
                         onClick={() => {
@@ -171,6 +196,8 @@ export function InvoicesSection({ projectId, scope }: { projectId: ID; scope: Sc
           initial={editing === 'new' ? undefined : editing}
           projectId={projectId}
           orgs={orgs}
+          purchaseOrders={purchaseOrders.filter((p) => p.projectId === projectId)}
+          reconciliations={reconciliations.filter((r) => r.projectId === projectId)}
           onClose={() => setEditing(null)}
           onSave={(payload) => {
             if (editing === 'new') {
@@ -253,17 +280,23 @@ function InvoiceFormSheet({
   initial,
   projectId,
   orgs,
+  purchaseOrders,
+  reconciliations,
   onClose,
   onSave,
 }: {
   initial?: Invoice
   projectId: ID
   orgs: { id: ID; name: string; type: string }[]
+  purchaseOrders: { id: ID; code: string }[]
+  reconciliations: { id: ID; code: string; asOf: string }[]
   onClose: () => void
   onSave: (data: Omit<Invoice, 'id' | 'invoiceCode' | 'subtotalInr' | 'netPayableInr' | 'submittedById' | 'createdAt'>) => void
 }) {
   const [invoiceType, setInvoiceType] = useState<InvoiceType>(initial?.invoiceType ?? 'ra_bill')
   const [orgId, setOrgId] = useState(initial?.orgId ?? orgs[0]?.id ?? 'o-balaji')
+  const [poId, setPoId] = useState(initial?.poId ?? '')
+  const [reconciliationId, setReconciliationId] = useState(initial?.reconciliationId ?? '')
   const [invoiceNumber, setInvoiceNumber] = useState(initial?.invoiceNumber ?? '')
   const [title, setTitle] = useState(initial?.title ?? '')
   const [description, setDescription] = useState(initial?.description ?? '')
@@ -299,6 +332,8 @@ function InvoiceFormSheet({
     onSave({
       projectId,
       orgId,
+      poId: poId || undefined,
+      reconciliationId: reconciliationId || undefined,
       invoiceType,
       invoiceNumber: invoiceNumber.trim(),
       title: title.trim(),
@@ -357,14 +392,23 @@ function InvoiceFormSheet({
           </label>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid gap-3 sm:grid-cols-3">
           <label className="block">
             <span className="text-label font-medium text-ink">Invoice / Bill #</span>
             <input
               value={invoiceNumber}
               onChange={(e) => setInvoiceNumber(e.target.value)}
               placeholder="e.g. SBS/PLM/RA-15"
-              className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 font-code text-body"
+              className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 font-code text-body max-md:h-12"
+            />
+          </label>
+          <label className="block">
+            <span className="text-label font-medium text-ink">Invoice date</span>
+            <input
+              type="date"
+              value={invoiceDate}
+              onChange={(e) => setInvoiceDate(e.target.value)}
+              className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 font-code text-label max-md:h-12"
             />
           </label>
           <label className="block">
@@ -373,10 +417,41 @@ function InvoiceFormSheet({
               type="date"
               value={dueDate}
               onChange={(e) => setDueDate(e.target.value)}
-              className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 font-code text-label"
+              className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 font-code text-label max-md:h-12"
             />
           </label>
         </div>
+
+        {(purchaseOrders.length > 0 || reconciliations.length > 0) && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="block">
+              <span className="text-label font-medium text-ink">Linked PO (optional)</span>
+              <select
+                value={poId}
+                onChange={(e) => setPoId(e.target.value)}
+                className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-2.5 text-label max-md:h-12"
+              >
+                <option value="">None</option>
+                {purchaseOrders.map((po) => (
+                  <option key={po.id} value={po.id}>{po.code}</option>
+                ))}
+              </select>
+            </label>
+            <label className="block">
+              <span className="text-label font-medium text-ink">Material reconciliation (optional)</span>
+              <select
+                value={reconciliationId}
+                onChange={(e) => setReconciliationId(e.target.value)}
+                className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-2.5 text-label max-md:h-12"
+              >
+                <option value="">None</option>
+                {reconciliations.map((rec) => (
+                  <option key={rec.id} value={rec.id}>{rec.code} · {fmtDate(rec.asOf)}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+        )}
 
         <label className="block">
           <span className="text-label font-medium text-ink">Title</span>
@@ -475,7 +550,6 @@ function InvoiceFormSheet({
           <span className="font-code text-body text-ink">{inr(net)}</span>
         </div>
 
-        <input type="hidden" value={invoiceDate} onChange={(e) => setInvoiceDate(e.target.value)} />
         {error && <p className="text-label text-bad">{error}</p>}
       </div>
     </Sheet>

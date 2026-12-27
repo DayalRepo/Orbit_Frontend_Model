@@ -73,6 +73,7 @@ describe('Orbit Cloudflare backend security & RBAC primitives', () => {
       email: null,
       unitsLabel: 'Villas 101-180',
       avatarKey: null,
+      avatarUrl: null,
       isDemoAccount: true,
       projectIds: ['p-meadows'],
       towerIds: [],

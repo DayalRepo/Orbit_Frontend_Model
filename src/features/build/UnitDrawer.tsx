@@ -101,7 +101,7 @@ export function UnitNow({ unit, ix }: { unit: Unit; ix: BuildIndex }) {
   const cur = currentOf(ix, unit)
   const stage = cur ? ix.stages[cur.index] : undefined
   const insp = latestInspection(ix, cur?.record)
-  const runsSite = user.id === unit.engineerId || user.id === project?.pmId || user.role === 'executive'
+  const runsSite = user.id === unit.engineerId || user.id === project?.pmId || user.role === 'executive' || user.role === 'project_lead'
   const isQC = can(user, 'qc.inspect') || user.role === 'executive'
   const hasStore = db.boq.some((b) => b.projectId === unit.projectId)
 

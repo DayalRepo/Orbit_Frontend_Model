@@ -1,9 +1,9 @@
 import { useMemo } from 'react'
 import { useOrbit, useCurrentUser } from '@/store/useOrbitStore'
 import type {
-  Activity, Approval, Comment, Conversation, DailyProgressReport, DB, Delivery, ID, Inspection, Issue, MaterialRequest,
-  MaterialStock, Message, Milestone, OrbitDocument, OrbitNotification, Project, PurchaseOrder, RecordRef, RFI,
-  SiteUpdate, StoreRequest, Task, User, WorkPackage,
+  Activity, Approval, Comment, Conversation, DailyProgressReport, DB, Delivery, ID, Inspection, Invoice, Issue,
+  MaterialPass, MaterialRequest, MaterialStock, Message, Milestone, NCR, OrbitDocument, OrbitNotification, Project,
+  PurchaseOrder, RecordRef, RFI, SiteUpdate, StoreRequest, Task, User, WorkPackage,
 } from '@/types'
 import { can } from './permissions'
 
@@ -24,6 +24,9 @@ export interface ScopedData {
   approvals: Approval[]
   inspections: Inspection[]
   storeRequests: StoreRequest[]
+  ncrs?: NCR[]
+  materialPasses?: MaterialPass[]
+  invoices?: Invoice[]
   activity: Activity[]
 }
 
@@ -59,26 +62,45 @@ function stripIssue(i: Issue): Issue {
 }
 
 export function buildAllowed(db: DB, user: User): ScopedData {
-  const inProject = (x: { projectId: ID }) => user.projectIds.includes(x.projectId)
+  const canFinance = can(user, 'finance.view')
+  const isGlobal =
+    user.role === 'executive' ||
+    user.role === 'project_lead' ||
+    user.role === 'procurement' ||
+    user.role === 'commercial'
+  const inProject = (x: { projectId: ID }) => isGlobal || user.projectIds.includes(x.projectId)
 
-  if (user.role === 'executive') {
+  if (isGlobal) {
     return {
-      projects: db.projects, workPackages: db.workPackages, milestones: db.milestones, tasks: db.tasks,
-      issues: db.issues, rfis: db.rfis, materialRequests: db.materialRequests, purchaseOrders: db.purchaseOrders,
-      deliveries: db.deliveries, stock: db.stock, dprs: db.dprs, siteUpdates: db.siteUpdates,
-      documents: db.documents, approvals: db.approvals, inspections: db.inspections,
-      storeRequests: db.storeRequests, activity: db.activity,
+      projects: canFinance ? db.projects : db.projects.map(stripProject),
+      workPackages: db.workPackages,
+      milestones: db.milestones,
+      tasks: db.tasks,
+      issues: canFinance ? db.issues : db.issues.map(stripIssue),
+      rfis: db.rfis,
+      materialRequests: db.materialRequests,
+      purchaseOrders: canFinance ? db.purchaseOrders : db.purchaseOrders.map(stripPO),
+      deliveries: db.deliveries,
+      stock: db.stock,
+      dprs: db.dprs,
+      siteUpdates: db.siteUpdates,
+      documents: canFinance ? db.documents : db.documents.filter((d) => !d.financial),
+      approvals: canFinance ? db.approvals : db.approvals.map(stripApproval),
+      inspections: db.inspections,
+      storeRequests: db.storeRequests,
+      ncrs: db.ncrs ?? [],
+      materialPasses: db.materialPasses ?? [],
+      invoices: canFinance ? (db.invoices ?? []) : [],
+      activity: db.activity,
     }
   }
 
   const mine = db.projects.filter((p) => user.projectIds.includes(p.id))
-  const projects = can(user, 'finance.view') ? mine : mine.map(stripProject)
+  const projects = canFinance ? mine : mine.map(stripProject)
 
   let data: ScopedData
   if (user.role === 'site_engineer') {
     const towers = user.towerIds ?? []
-    // Some engineers cover a whole project and have no tower assignment. A
-    // missing tower list must not hide every record on their project.
     const inTower = (x: { towerId?: ID; projectId: ID }) => inProject(x) && (!towers.length || !x.towerId || towers.includes(x.towerId))
     const atTower = (x: { towerId?: ID; projectId: ID }) => inProject(x) && (!towers.length || (!!x.towerId && towers.includes(x.towerId)))
 
@@ -99,31 +121,40 @@ export function buildAllowed(db: DB, user: User): ScopedData {
       approvals: db.approvals.filter((a) => a.requestedById === user.id || a.approverId === user.id).map(stripApproval),
       inspections: db.inspections.filter((i) => inProject(i) && (i.requestedById === user.id || db.units.find((u) => u.id === i.unitId)?.engineerId === user.id)),
       storeRequests: db.storeRequests.filter((r) => inProject(r) && r.requestedById === user.id),
+      ncrs: (db.ncrs ?? []).filter(inProject),
+      materialPasses: (db.materialPasses ?? []).filter(inProject),
+      invoices: [],
       activity: [],
     }
   } else {
+    const rawIssues = db.issues.filter(inProject)
+    const rawPOs = db.purchaseOrders.filter(inProject)
+    const rawApprovals = db.approvals.filter(inProject)
+    const rawDocs = db.documents.filter(inProject)
     data = {
       projects,
       workPackages: db.workPackages.filter(inProject),
       milestones: db.milestones.filter(inProject),
       tasks: db.tasks.filter(inProject),
-      issues: db.issues.filter(inProject),
+      issues: canFinance ? rawIssues : rawIssues.map(stripIssue),
       rfis: db.rfis.filter(inProject),
       materialRequests: db.materialRequests.filter(inProject),
-      purchaseOrders: db.purchaseOrders.filter(inProject),
+      purchaseOrders: canFinance ? rawPOs : rawPOs.map(stripPO),
       deliveries: db.deliveries.filter(inProject),
       stock: db.stock.filter(inProject),
       dprs: db.dprs.filter(inProject),
       siteUpdates: db.siteUpdates.filter(inProject),
-      documents: db.documents.filter(inProject),
-      approvals: db.approvals.filter(inProject),
+      documents: canFinance ? rawDocs : rawDocs.filter((d) => !d.financial),
+      approvals: canFinance ? rawApprovals : rawApprovals.map(stripApproval),
       inspections: db.inspections.filter((i) => inProject(i) && (user.role !== 'qc' || i.inspectorId === user.id)),
       storeRequests: db.storeRequests.filter((r) => inProject(r) && user.role !== 'qc'),
+      ncrs: (db.ncrs ?? []).filter(inProject),
+      materialPasses: (db.materialPasses ?? []).filter(inProject),
+      invoices: canFinance ? (db.invoices ?? []).filter(inProject) : [],
       activity: [],
     }
   }
 
-  // Activity follows the records: nothing about a record the persona cannot open
   data.activity = db.activity.filter((a) => {
     if (a.ref) return !!findIn(data, a.ref)
     return !!a.projectId && user.projectIds.includes(a.projectId)
@@ -151,6 +182,9 @@ export function narrow(data: ScopedData, selection: string): ScopedData {
     approvals: data.approvals.filter(inP),
     inspections: data.inspections.filter(inP),
     storeRequests: data.storeRequests.filter(inP),
+    ncrs: (data.ncrs ?? []).filter(inP),
+    materialPasses: (data.materialPasses ?? []).filter(inP),
+    invoices: (data.invoices ?? []).filter(inP),
     activity: data.activity.filter(inP),
   }
 }
@@ -170,14 +204,15 @@ export function findIn(data: ScopedData, ref: RecordRef) {
     case 'work_package': return data.workPackages.find((x) => x.id === ref.id)
     case 'inspection': return data.inspections.find((x) => x.id === ref.id)
     case 'store_request': return data.storeRequests.find((x) => x.id === ref.id)
+    case 'ncr': return (data.ncrs ?? []).find((x) => x.id === ref.id)
+    case 'material_pass': return (data.materialPasses ?? []).find((x) => x.id === ref.id)
+    case 'invoice': return (data.invoices ?? []).find((x) => x.id === ref.id)
   }
 }
 
-/**
- * Only what needs a person: decisions, work given to you, things sent up to you,
- * late deliveries and answers that unblock work. Chat has its own badge.
- */
-const WORTH_A_PING: OrbitNotification['kind'][] = ['approval', 'assignment', 'escalation', 'delivery', 'rfi']
+const WORTH_A_PING: OrbitNotification['kind'][] = [
+  'approval', 'assignment', 'escalation', 'delivery', 'rfi', 'material',
+]
 
 export function buildScope(db: DB, user: User, selection: string): Scope {
   const allowed = buildAllowed(db, user)
@@ -196,8 +231,9 @@ export function buildScope(db: DB, user: User, selection: string): Scope {
     conversations,
     messages: db.messages.filter((m) => convIds.has(m.conversationId)),
     comments: db.comments.filter((c) => !!findIn(allowed, c.ref)),
-    // Engineers wait on the store, so issued or turned-down material is worth a ping to them
-    notifications: db.notifications.filter((n) => n.userId === user.id && (WORTH_A_PING.includes(n.kind) || (n.kind === 'material' && user.role === 'site_engineer'))),
+    notifications: db.notifications.filter(
+      (n) => n.userId === user.id && (WORTH_A_PING.includes(n.kind) || (n.kind === 'material' && user.role === 'site_engineer')),
+    ),
   }
 }
 

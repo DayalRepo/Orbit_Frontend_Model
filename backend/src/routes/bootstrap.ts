@@ -1,20 +1,99 @@
 import { Hono } from 'hono'
 import type { HonoAppEnv } from '../types'
 import { requireAuth } from '../middleware/auth'
-import { canAccessProject, stripProjectFinancials } from '../lib/scope'
+import {
+  canAccessProject,
+  canManageUsers,
+  stripApprovalFinancials,
+  stripProjectFinancials,
+  stripPurchaseOrderFinancials,
+} from '../lib/scope'
+import { getSyncVersion } from '../lib/syncVersion'
 
 export const bootstrapRoutes = new Hono<HonoAppEnv>()
 bootstrapRoutes.use('*', requireAuth)
 
+bootstrapRoutes.get('/version', async (c) => {
+  const user = c.get('auth')
+  const version = await getSyncVersion(c.env, user.companyId)
+  const etag = `"sync-${user.companyId}-${version}"`
+  if (c.req.header('If-None-Match') === etag) {
+    return c.body(null, 304)
+  }
+  c.header('ETag', etag)
+  c.header('Cache-Control', 'no-cache')
+  return c.json({ version, syncedAt: new Date().toISOString() })
+})
+
 bootstrapRoutes.get('/', async (c) => {
   const user = c.get('auth')
   const db = c.env.DB
+  const since = c.req.query('since') || null
+  const isGlobal =
+    user.role === 'executive' ||
+    user.role === 'project_lead' ||
+    user.role === 'procurement' ||
+    user.role === 'commercial'
+  const isAdmin = canManageUsers(user.role)
+
+  // Compute SQL tenant + project scope filter upfront so D1 only reads rows the user can access
+  const allProjectsRes = await db
+    .prepare(`SELECT * FROM projects WHERE company_id = ? AND deleted_at IS NULL ORDER BY name`)
+    .bind(user.companyId)
+    .all<Record<string, unknown>>()
+
+  const scopedProjects = allProjectsRes.results
+    .filter((p) => canAccessProject(user, String(p.id)))
+    .map((p) => stripProjectFinancials(p, user.canSeeFinance))
+
+  const pids = scopedProjects.map((p) => String(p.id))
+  const hasProjects = pids.length > 0
+  const placeholders = pids.map(() => '?').join(', ')
+
+  const queryScoped = async (
+    baseTable: string,
+    opts?: {
+      whereExtra?: string
+      orderBy?: string
+      limit?: number
+      noSoftDelete?: boolean
+      allowNullProject?: boolean
+      updatedCol?: string
+    },
+  ): Promise<Record<string, unknown>[]> => {
+    if (!hasProjects && !isGlobal && !opts?.allowNullProject) return []
+    const conds: string[] = []
+    const params: unknown[] = []
+    if (!opts?.noSoftDelete) conds.push('deleted_at IS NULL')
+    if (!isGlobal && hasProjects) {
+      conds.push(
+        opts?.allowNullProject
+          ? `(project_id IS NULL OR project_id IN (${placeholders}))`
+          : `project_id IN (${placeholders})`,
+      )
+      params.push(...pids)
+    } else if (!isGlobal && opts?.allowNullProject) {
+      conds.push('project_id IS NULL')
+    }
+    if (since && opts?.updatedCol) {
+      conds.push(`${opts.updatedCol} >= ?`)
+      params.push(since)
+    }
+    if (opts?.whereExtra) conds.push(opts.whereExtra)
+    const where = conds.length ? `WHERE ${conds.join(' AND ')}` : ''
+    const order = opts?.orderBy ? `ORDER BY ${opts.orderBy}` : ''
+    const limit = opts?.limit ? `LIMIT ${opts.limit}` : ''
+    const sql = `SELECT * FROM ${baseTable} ${where} ${order} ${limit}`
+    const stmt = params.length ? db.prepare(sql).bind(...params) : db.prepare(sql)
+    const res = await stmt.all<Record<string, unknown>>()
+    return res.results
+  }
 
   const [
     company,
-    orgs,
-    users,
-    projects,
+    orgsRes,
+    usersRes,
+    userAssignmentsRes,
     zones,
     workPackages,
     milestones,
@@ -29,9 +108,13 @@ bootstrapRoutes.get('/', async (c) => {
     approvals,
     dailyReports,
     siteUpdates,
+    commentsRes,
     boqItems,
     materialStock,
     storeRequests,
+    issueNotes,
+    materialUses,
+    materialReturns,
     passes,
     indents,
     materialRequests,
@@ -42,54 +125,83 @@ bootstrapRoutes.get('/', async (c) => {
     invoices,
     weekPlans,
     headcounts,
+    safetyInspections,
     attachments,
-    conversations,
-    conversationMembers,
-    messages,
-    notifications,
+    reportSnapshots,
+    realxImports,
+    auditLogsRes,
+    conversationsRes,
+    conversationMembersRes,
+    messagesRes,
+    notificationsRes,
   ] = await Promise.all([
-    db.prepare(`SELECT * FROM companies LIMIT 1`).first(),
-    db.prepare(`SELECT * FROM organizations WHERE deleted_at IS NULL ORDER BY name`).all(),
+    db.prepare(`SELECT * FROM companies WHERE id = ? LIMIT 1`).bind(user.companyId).first(),
+    db
+      .prepare(`SELECT * FROM organizations WHERE company_id = ? AND deleted_at IS NULL ORDER BY name`)
+      .bind(user.companyId)
+      .all<Record<string, unknown>>(),
     db
       .prepare(
         `SELECT id, company_id, org_id, name, initials, title, role, department, phone_e164,
-                email, responsibility, units_label, avatar_key, is_active, is_demo_account
-         FROM users WHERE deleted_at IS NULL ORDER BY name`,
+                email, responsibility, units_label, avatar_key, avatar_url, is_active, is_demo_account
+         FROM users WHERE company_id = ? AND deleted_at IS NULL ORDER BY name`,
       )
-      .all(),
-    db.prepare(`SELECT * FROM projects WHERE deleted_at IS NULL ORDER BY name`).all<Record<string, unknown>>(),
-    db.prepare(`SELECT * FROM zones ORDER BY sort_order ASC`).all<Record<string, unknown>>(),
-    db.prepare(`SELECT * FROM work_packages WHERE deleted_at IS NULL`).all<Record<string, unknown>>(),
-    db.prepare(`SELECT * FROM milestones`).all<Record<string, unknown>>(),
-    db.prepare(`SELECT * FROM stage_defs ORDER BY stage_order ASC`).all<Record<string, unknown>>(),
-    db.prepare(`SELECT * FROM units WHERE deleted_at IS NULL`).all<Record<string, unknown>>(),
-    db.prepare(`SELECT * FROM unit_stages`).all<Record<string, unknown>>(),
-    db.prepare(`SELECT * FROM inspections WHERE deleted_at IS NULL ORDER BY requested_at DESC LIMIT 300`).all<Record<string, unknown>>(),
-    db.prepare(`SELECT * FROM tasks WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 300`).all<Record<string, unknown>>(),
-    db.prepare(`SELECT * FROM issues WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 200`).all<Record<string, unknown>>(),
-    db.prepare(`SELECT * FROM rfis WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 200`).all<Record<string, unknown>>(),
-    db.prepare(`SELECT * FROM ncrs WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 200`).all<Record<string, unknown>>(),
-    db.prepare(`SELECT * FROM approvals WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 200`).all<Record<string, unknown>>(),
-    db.prepare(`SELECT * FROM daily_reports WHERE deleted_at IS NULL ORDER BY report_date DESC LIMIT 200`).all<Record<string, unknown>>(),
-    db.prepare(`SELECT * FROM site_updates WHERE deleted_at IS NULL ORDER BY at DESC LIMIT 200`).all<Record<string, unknown>>(),
-    db.prepare(`SELECT * FROM boq_items WHERE deleted_at IS NULL`).all<Record<string, unknown>>(),
-    db.prepare(`SELECT * FROM material_stock`).all<Record<string, unknown>>(),
-    db.prepare(`SELECT * FROM store_requests WHERE deleted_at IS NULL ORDER BY requested_at DESC LIMIT 200`).all<Record<string, unknown>>(),
-    db.prepare(`SELECT * FROM material_passes WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 200`).all<Record<string, unknown>>(),
-    db.prepare(`SELECT * FROM indents WHERE deleted_at IS NULL ORDER BY raised_at DESC LIMIT 200`).all<Record<string, unknown>>(),
-    db.prepare(`SELECT * FROM material_requests WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 200`).all<Record<string, unknown>>(),
-    db.prepare(`SELECT * FROM purchase_orders WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 200`).all<Record<string, unknown>>(),
-    db.prepare(`SELECT * FROM deliveries WHERE deleted_at IS NULL ORDER BY expected_date DESC LIMIT 200`).all<Record<string, unknown>>(),
-    db.prepare(`SELECT * FROM goods_receipts WHERE deleted_at IS NULL ORDER BY at DESC LIMIT 200`).all<Record<string, unknown>>(),
-    db.prepare(`SELECT * FROM reconciliations WHERE deleted_at IS NULL ORDER BY prepared_at DESC LIMIT 200`).all<Record<string, unknown>>(),
+      .bind(user.companyId)
+      .all<Record<string, unknown>>(),
+    db
+      .prepare(`SELECT user_id, project_id, tower_ids_json FROM user_project_assignments`)
+      .all<{ user_id: string; project_id: string; tower_ids_json: string | null }>(),
+    queryScoped('zones', { noSoftDelete: true, orderBy: 'sort_order ASC' }),
+    queryScoped('work_packages'),
+    queryScoped('milestones', { noSoftDelete: true }),
+    queryScoped('stage_defs', { noSoftDelete: true, orderBy: 'stage_order ASC' }),
+    queryScoped('units', { updatedCol: 'updated_at' }),
+    queryScoped('unit_stages', { noSoftDelete: true, updatedCol: 'updated_at' }),
+    queryScoped('inspections', { orderBy: 'requested_at DESC', limit: 350, updatedCol: 'updated_at' }),
+    queryScoped('tasks', { orderBy: 'created_at DESC', limit: 350, updatedCol: 'updated_at' }),
+    queryScoped('issues', { orderBy: 'created_at DESC', limit: 250, updatedCol: 'updated_at' }),
+    queryScoped('rfis', { orderBy: 'created_at DESC', limit: 200, updatedCol: 'updated_at' }),
+    queryScoped('ncrs', { orderBy: 'created_at DESC', limit: 250, updatedCol: 'updated_at' }),
+    queryScoped('approvals', { orderBy: 'created_at DESC', limit: 200, updatedCol: 'updated_at' }),
+    queryScoped('daily_reports', { orderBy: 'report_date DESC', limit: 200, updatedCol: 'updated_at' }),
+    queryScoped('site_updates', { orderBy: 'at DESC', limit: 200, updatedCol: 'updated_at' }),
+    db
+      .prepare(`SELECT * FROM comments WHERE deleted_at IS NULL ORDER BY created_at ASC LIMIT 400`)
+      .all<Record<string, unknown>>(),
+    queryScoped('boq_items'),
+    queryScoped('material_stock', { noSoftDelete: true }),
+    queryScoped('store_requests', { orderBy: 'requested_at DESC', limit: 200, updatedCol: 'updated_at' }),
+    queryScoped('issue_notes', { orderBy: 'at DESC', limit: 200 }),
+    queryScoped('material_uses', { orderBy: 'at DESC', limit: 200 }),
+    queryScoped('material_returns', { orderBy: 'at DESC', limit: 200 }),
+    queryScoped('material_passes', { orderBy: 'created_at DESC', limit: 250, updatedCol: 'updated_at' }),
+    queryScoped('indents', { orderBy: 'raised_at DESC', limit: 200, updatedCol: 'updated_at' }),
+    queryScoped('material_requests', { orderBy: 'created_at DESC', limit: 200, updatedCol: 'updated_at' }),
+    queryScoped('purchase_orders', { orderBy: 'created_at DESC', limit: 200, updatedCol: 'updated_at' }),
+    queryScoped('deliveries', { orderBy: 'expected_date DESC', limit: 200, updatedCol: 'updated_at' }),
+    queryScoped('goods_receipts', { orderBy: 'at DESC', limit: 200 }),
     user.canSeeFinance
-      ? db.prepare(`SELECT * FROM invoices WHERE deleted_at IS NULL ORDER BY created_at DESC LIMIT 200`).all<Record<string, unknown>>()
-      : Promise.resolve({ results: [] as Record<string, unknown>[] }),
-    db.prepare(`SELECT * FROM week_plans WHERE deleted_at IS NULL ORDER BY posted_at DESC LIMIT 100`).all<Record<string, unknown>>(),
-    db.prepare(`SELECT * FROM headcounts ORDER BY count_date DESC LIMIT 100`).all<Record<string, unknown>>(),
+      ? queryScoped('reconciliations', { orderBy: 'prepared_at DESC', limit: 200, updatedCol: 'updated_at' })
+      : Promise.resolve([] as Record<string, unknown>[]),
+    user.canSeeFinance
+      ? queryScoped('invoices', { orderBy: 'created_at DESC', limit: 200, updatedCol: 'updated_at' })
+      : Promise.resolve([] as Record<string, unknown>[]),
+    queryScoped('week_plans', { orderBy: 'posted_at DESC', limit: 100 }),
+    queryScoped('headcounts', { noSoftDelete: true, orderBy: 'count_date DESC', limit: 100 }),
+    queryScoped('safety_inspections', { orderBy: 'created_at DESC', limit: 200 }).catch(() => []),
+    queryScoped('attachments', {
+      allowNullProject: true,
+      whereExtra: user.canSeeFinance ? undefined : 'is_financial = 0',
+      orderBy: 'created_at DESC',
+      limit: 500,
+      updatedCol: 'updated_at',
+    }),
+    queryScoped('report_snapshots', { noSoftDelete: true, orderBy: 'created_at DESC', limit: 60 }).catch(() => []),
+    queryScoped('realx_imports', { noSoftDelete: true, orderBy: 'at DESC', limit: 30 }).catch(() => []),
     db
       .prepare(
-        `SELECT * FROM attachments WHERE deleted_at IS NULL ${user.canSeeFinance ? '' : 'AND is_financial = 0'} ORDER BY created_at DESC LIMIT 400`,
+        `SELECT id, actor_id, action, entity_kind, entity_id, project_id, created_at
+         FROM audit_logs ORDER BY created_at DESC LIMIT 120`,
       )
       .all<Record<string, unknown>>(),
     db
@@ -113,7 +225,7 @@ bootstrapRoutes.get('/', async (c) => {
         `SELECT m.* FROM messages m
          INNER JOIN conversation_members cm ON cm.conversation_id = m.conversation_id
          WHERE cm.user_id = ? AND m.deleted_at IS NULL
-         ORDER BY m.created_at ASC LIMIT 400`,
+         ORDER BY m.created_at ASC LIMIT 500`,
       )
       .bind(user.id)
       .all<Record<string, unknown>>(),
@@ -123,15 +235,62 @@ bootstrapRoutes.get('/', async (c) => {
       .all<Record<string, unknown>>(),
   ])
 
-  const scopedProjects = projects.results
-    .filter((p) => canAccessProject(user, String(p.id)))
-    .map((p) => stripProjectFinancials(p, user.canSeeFinance))
+  const assignmentsByUser = new Map<string, { projectIds: string[]; towerIds: string[] }>()
+  for (const a of userAssignmentsRes.results) {
+    const cur = assignmentsByUser.get(a.user_id) || { projectIds: [], towerIds: [] }
+    cur.projectIds.push(a.project_id)
+    if (a.tower_ids_json) {
+      try {
+        cur.towerIds.push(...(JSON.parse(a.tower_ids_json) as string[]))
+      } catch {
+        /* ignore */
+      }
+    }
+    assignmentsByUser.set(a.user_id, cur)
+  }
 
-  const allowedProjectIds = new Set(scopedProjects.map((p) => String(p.id)))
-  const filterByProject = (rows: Record<string, unknown>[]) =>
-    rows.filter((r) => !r.project_id || allowedProjectIds.has(String(r.project_id)))
+  const sanitizedUsers = usersRes.results.map((u) => {
+    const map = assignmentsByUser.get(String(u.id)) || { projectIds: [], towerIds: [] }
+    const base = {
+      id: u.id,
+      company_id: u.company_id,
+      org_id: u.org_id,
+      name: u.name,
+      initials: u.initials,
+      title: u.title,
+      role: u.role,
+      department: u.department,
+      responsibility: u.responsibility,
+      units_label: u.units_label,
+      avatar_key: u.avatar_key,
+      avatar_url: u.avatar_url,
+      is_active: u.is_active,
+      projectIds: map.projectIds,
+      towerIds: map.towerIds,
+    }
+    if (!isAdmin && String(u.id) !== user.id) return base
+    return {
+      ...base,
+      phone_e164: u.phone_e164,
+      email: u.email,
+      is_demo_account: u.is_demo_account,
+    }
+  })
 
-  const scopedIssues = filterByProject(issues.results).map((i) => {
+  const sanitizedOrgs =
+    isAdmin || user.canSeeFinance
+      ? orgsRes.results
+      : orgsRes.results.map((o) => ({
+          id: o.id,
+          company_id: o.company_id,
+          type: o.type,
+          name: o.name,
+          discipline: o.discipline,
+          contact_name: o.contact_name,
+          is_active: o.is_active,
+        }))
+
+  const scopedIssues = issues.map((i) => {
     if (user.canSeeFinance) return i
     const copy = { ...i }
     delete copy.financial_impact
@@ -139,7 +298,7 @@ bootstrapRoutes.get('/', async (c) => {
   })
 
   const membersByConv = new Map<string, string[]>()
-  for (const cm of conversationMembers.results) {
+  for (const cm of conversationMembersRes.results) {
     const arr = membersByConv.get(cm.conversation_id) || []
     arr.push(cm.user_id)
     membersByConv.set(cm.conversation_id, arr)
@@ -148,58 +307,58 @@ bootstrapRoutes.get('/', async (c) => {
   return c.json({
     me: user,
     company,
-    organizations: orgs.results,
-    users: users.results,
+    organizations: sanitizedOrgs,
+    users: sanitizedUsers,
     projects: scopedProjects,
-    zones: filterByProject(zones.results),
-    workPackages: filterByProject(workPackages.results),
-    milestones: filterByProject(milestones.results),
-    stageDefs: filterByProject(stageDefs.results),
-    units: filterByProject(units.results),
-    unitStages: filterByProject(unitStages.results),
-    inspections: filterByProject(inspections.results),
-    tasks: filterByProject(tasks.results),
+    zones,
+    workPackages,
+    milestones,
+    stageDefs,
+    units,
+    unitStages,
+    inspections,
+    tasks,
     issues: scopedIssues,
-    rfis: filterByProject(rfis.results),
-    ncrs: filterByProject(ncrs.results),
-    approvals: filterByProject(approvals.results).map((a) => {
-      if (user.canSeeFinance) return a
-      const copy = { ...a }
-      delete copy.amount
-      return copy
-    }),
-    dailyReports: filterByProject(dailyReports.results),
-    siteUpdates: filterByProject(siteUpdates.results),
-    boqItems: filterByProject(boqItems.results).map((b) => {
+    rfis,
+    ncrs,
+    approvals: approvals.map((a) => stripApprovalFinancials(a, user.canSeeFinance)),
+    dailyReports,
+    siteUpdates,
+    comments: commentsRes.results,
+    boqItems: boqItems.map((b) => {
       if (user.canSeeFinance) return b
       const copy = { ...b }
       delete copy.rate
       return copy
     }),
-    materialStock: filterByProject(materialStock.results),
-    storeRequests: filterByProject(storeRequests.results),
-    materialPasses: filterByProject(passes.results),
-    indents: filterByProject(indents.results),
-    materialRequests: filterByProject(materialRequests.results),
-    purchaseOrders: filterByProject(purchaseOrders.results).map((po) => {
-      if (user.canSeeFinance) return po
-      const copy = { ...po }
-      delete copy.total_inr
-      return copy
-    }),
-    deliveries: filterByProject(deliveries.results),
-    goodsReceipts: filterByProject(goodsReceipts.results),
-    reconciliations: filterByProject(reconciliations.results),
-    invoices: user.canSeeFinance ? filterByProject(invoices.results) : [],
-    weekPlans: filterByProject(weekPlans.results),
-    headcounts: filterByProject(headcounts.results),
-    attachments: filterByProject(attachments.results),
-    conversations: conversations.results.map((conv) => ({
+    materialStock,
+    storeRequests,
+    issueNotes,
+    materialUses,
+    materialReturns,
+    materialPasses: passes,
+    indents,
+    materialRequests,
+    purchaseOrders: purchaseOrders.map((po) => stripPurchaseOrderFinancials(po, user.canSeeFinance)),
+    deliveries,
+    goodsReceipts,
+    reconciliations,
+    invoices,
+    weekPlans,
+    headcounts,
+    safetyInspections,
+    attachments,
+    reportSnapshots,
+    realxImports,
+    activityLogs: auditLogsRes.results.filter((a) => !a.project_id || canAccessProject(user, String(a.project_id))),
+    conversations: conversationsRes.results.map((conv) => ({
       ...conv,
       memberIds: membersByConv.get(String(conv.id)) || [],
     })),
-    messages: messages.results,
-    notifications: notifications.results,
+    messages: messagesRes.results,
+    notifications: notificationsRes.results,
+    syncVersion: await getSyncVersion(c.env, user.companyId),
+    deltaSince: since,
     syncedAt: new Date().toISOString(),
   })
 })

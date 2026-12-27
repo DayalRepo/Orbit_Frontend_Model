@@ -38,7 +38,7 @@ CREATE TABLE IF NOT EXISTS users (
   initials TEXT NOT NULL,
   title TEXT NOT NULL,
   role TEXT NOT NULL CHECK (role IN (
-    'executive', 'project_manager', 'site_engineer', 'qc', 'survey',
+    'super_admin', 'executive', 'project_lead', 'project_manager', 'site_engineer', 'qc', 'survey',
     'stores', 'procurement', 'commercial', 'package_manager',
     'safety', 'contractor', 'consultant'
   )),

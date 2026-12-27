@@ -62,8 +62,15 @@ function createSqliteD1(sqlite: DatabaseSync): D1Database {
     prepare: (sql: string) => makeStmt(sql),
     batch: async <T = unknown>(stmts: D1PreparedStatement[]) => {
       const out: D1Result<T>[] = []
-      for (const s of stmts) out.push((await s.run()) as unknown as D1Result<T>)
-      return out
+      sqlite.exec('BEGIN IMMEDIATE')
+      try {
+        for (const s of stmts) out.push((await s.run()) as unknown as D1Result<T>)
+        sqlite.exec('COMMIT')
+        return out
+      } catch (err) {
+        sqlite.exec('ROLLBACK')
+        throw err
+      }
     },
     exec: async (sql: string) => {
       sqlite.exec(sql)
@@ -177,6 +184,14 @@ function createDiskR2(baseDir: string): R2Bucket {
         httpEtag: `"${full.length}"`,
         range: rangeObj,
         writeHttpMetadata: (h: Headers) => h.set('Content-Type', contentType),
+      }
+    },
+    delete: async (keys: string | string[]) => {
+      const list = Array.isArray(keys) ? keys : [keys]
+      for (const k of list) {
+        const target = resolveKey(k)
+        if (fs.existsSync(target)) fs.unlinkSync(target)
+        if (fs.existsSync(`${target}.meta.json`)) fs.unlinkSync(`${target}.meta.json`)
       }
     },
   } as unknown as R2Bucket
@@ -337,7 +352,7 @@ const env: WorkerEnv = {
   SMS_PROVIDER: (process.env.SMS_PROVIDER as WorkerEnv['SMS_PROVIDER']) || 'demo',
   ALLOWED_ORIGINS: process.env.ALLOWED_ORIGINS || '',
   REDIS_URL: process.env.REDIS_URL,
-  STORAGE_BACKEND: process.env.STORAGE_BACKEND || 'docker-r2-minio',
+  STORAGE_BACKEND: process.env.STORAGE_BACKEND || 'docker-r2-volume',
 }
 
 const port = Number(process.env.PORT || 8787)

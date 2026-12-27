@@ -52,10 +52,15 @@ chatRoutes.get('/conversations', async (c) => {
       `SELECT m.* FROM messages m
        INNER JOIN (
          SELECT conversation_id, MAX(created_at) AS max_at
-         FROM messages WHERE deleted_at IS NULL GROUP BY conversation_id
+         FROM messages
+         WHERE deleted_at IS NULL
+           AND conversation_id IN (SELECT conversation_id FROM conversation_members WHERE user_id = ?)
+         GROUP BY conversation_id
        ) latest ON latest.conversation_id = m.conversation_id AND latest.max_at = m.created_at
        WHERE m.deleted_at IS NULL`,
-    ).all<Record<string, unknown>>(),
+    )
+      .bind(user.id)
+      .all<Record<string, unknown>>(),
   ])
 
   const membersByConv = new Map<string, string[]>()

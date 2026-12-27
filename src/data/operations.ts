@@ -14,17 +14,21 @@ export const DEMO_PHONE_MAP: Record<string, string> = {
   'u-karthik': '+919000000010',
   'u-ravi': '+919000000011',
   'u-farida': '+919000000012',
+  'u-project-lead': '+919000000050',
 }
 
 export function attachDemoPhones(db: DB): void {
   let seq = 13
-  for (const user of db.users) {
-    if (!user.phoneE164) {
-      user.phoneE164 = DEMO_PHONE_MAP[user.id] || `+9190000000${String(seq++).padStart(2, '0')}`
+  db.users = db.users.map((user) => {
+    const phoneE164 = user.phoneE164 || DEMO_PHONE_MAP[user.id] || `+9190000000${String(seq++).padStart(2, '0')}`
+    return {
+      ...user,
+      phoneE164,
+      phone: phoneE164,
+      isActive: user.isActive ?? true,
+      isDemoAccount: user.isDemoAccount ?? true,
     }
-    if (user.isActive === undefined) user.isActive = true
-    if (user.isDemoAccount === undefined) user.isDemoAccount = true
-  }
+  })
 }
 
 export function seedNCRs(db: DB): NCR[] {
@@ -249,15 +253,15 @@ export function seedMediaAttachments(): MediaAttachment[] {
       projectId: 'p-meadows',
       entityKind: 'invoice',
       entityId: 'inv-seed-1',
-      mediaType: 'document',
+      mediaType: 'image',
       category: 'Contract',
-      title: 'RA Bill 14 Measurement Sheet (M-Book)',
-      description: 'Signed joint measurement book verifying 420 cum concrete & 1,850 sqm shuttering across Roads 6–9.',
-      fileName: 'SBS-PLM-RA14-MBook.pdf',
+      title: 'RA Bill 14 Pour Verification & M-Book Proof',
+      description: 'Signed joint measurement book and slab pour proof verifying 420 cum concrete & 1,850 sqm shuttering across Roads 6–9.',
+      fileName: 'SBS-PLM-RA14-PourProof.jpg',
       url: '/stock/concrete-pour.jpg',
       thumbUrl: '/stock/concrete-pour-sm.jpg',
-      mimeType: 'application/pdf',
-      sizeBytes: 1248000,
+      mimeType: 'image/jpeg',
+      sizeBytes: 628400,
       isFinancial: true,
       uploadedById: 'u-vikram',
       createdAt: T(-5, '16:42'),

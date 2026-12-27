@@ -21,6 +21,10 @@ const PORTRAITS: Record<string, Portrait> = {
   'u-imran': { sheet: 'chat-colleagues', index: 2, count: 4 },
   'u-meena': { sheet: 'chat-colleagues', index: 3, count: 4 },
   'u-vikram': { sheet: 'vikram', index: 0, count: 1 },
+  'u-nikhil': { sheet: 'personas', index: 1, count: 5 },
+  'u-swathi': { sheet: 'chat-colleagues', index: 1, count: 4 },
+  'u-sanjay': { sheet: 'chat-colleagues', index: 0, count: 4 },
+  'u-ritu': { sheet: 'chat-colleagues', index: 3, count: 4 },
 }
 
 const TEAM_SHEETS: Record<string, string[]> = {
@@ -47,10 +51,11 @@ export const AVATAR_PX: Record<Exclude<AvatarSize, number>, number> = {
   hero: 72,
 }
 
-export function Avatar({ user, size = 'md' }: { user?: Pick<User, 'id' | 'initials' | 'name'>; size?: AvatarSize }) {
+export function Avatar({ user, size = 'md' }: { user?: Pick<User, 'id' | 'initials' | 'name'> & { avatarUrl?: string }; size?: AvatarSize }) {
   const px = typeof size === 'number' ? size : AVATAR_PX[size]
   const hue = personHue(user?.name)
-  const portrait = user && PORTRAITS[user.id]
+  const customUrl = user?.avatarUrl
+  const portrait = !customUrl && user ? PORTRAITS[user.id] : undefined
   return (
     <span
       title={user?.name}
@@ -61,13 +66,15 @@ export function Avatar({ user, size = 'md' }: { user?: Pick<User, 'id' | 'initia
         width: px,
         height: px,
         fontSize: Math.max(10, Math.round(px * 0.36)),
-        background: portrait
-          ? `url(/people/${portrait.sheet}.jpg) ${portrait.count === 1 ? 50 : (portrait.index / (portrait.count - 1)) * 100}% 50% / ${portrait.count === 1 ? 'cover' : `${portrait.count * 100}% auto`} no-repeat`
-          : user ? `var(--av-${hue}-bg)` : 'var(--color-subtle)',
+        background: customUrl
+          ? `url(${customUrl}) center / cover no-repeat`
+          : portrait
+            ? `url(/people/${portrait.sheet}.jpg) ${portrait.count === 1 ? 50 : (portrait.index / (portrait.count - 1)) * 100}% 50% / ${portrait.count === 1 ? 'cover' : `${portrait.count * 100}% auto`} no-repeat`
+            : user ? `var(--av-${hue}-bg)` : 'var(--color-subtle)',
         color: user ? `var(--av-${hue}-fg)` : 'var(--color-ink-2)',
       }}
     >
-      {!portrait && (user?.initials ?? '?')}
+      {!customUrl && !portrait && (user?.initials ?? '?')}
     </span>
   )
 }

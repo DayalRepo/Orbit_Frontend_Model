@@ -2,6 +2,7 @@ import { addDays, nowISO, todayIST } from '@/data/clock'
 import { mondayOf } from '@/data/build'
 import type { CheckResult, DB, ID, Inspection, InspectionKind, Observation, Photo, PlanLine, StageDef, Unit, UnitStage } from '@/types'
 import { useOrbit } from './useOrbitStore'
+import { syncMutation } from '@/services/backendSync'
 
 /**
  * Actions for building unit by unit. Each takes the store's draft and the person acting,
@@ -69,6 +70,7 @@ export function startStage(db: DB, actor: ID, unitId: ID, stageId: ID) {
   us.waitingFor = undefined
   us.startedAt = nowISO()
   log(db, unit.projectId, actor, `started ${label(db, unit, stageId)}`)
+  void syncMutation('PATCH', `/v1/build/unit-stages/${encodeURIComponent(us.id)}`, { status: 'in_progress', waitingFor: null }, 'unit_stage.update', { id: us.id, projectId: unit.projectId, status: 'in_progress' })
 }
 
 export function setWaiting(db: DB, actor: ID, unitId: ID, stageId: ID, waitingFor: string) {
@@ -78,6 +80,7 @@ export function setWaiting(db: DB, actor: ID, unitId: ID, stageId: ID, waitingFo
   us.status = 'waiting'
   us.waitingFor = waitingFor
   log(db, unit.projectId, actor, `marked ${label(db, unit, stageId)} waiting for ${waitingFor.toLowerCase()}`)
+  void syncMutation('PATCH', `/v1/build/unit-stages/${encodeURIComponent(us.id)}`, { status: 'waiting', waitingFor }, 'unit_stage.update', { id: us.id, projectId: unit.projectId, status: 'waiting', waitingFor })
 }
 
 export function askSurvey(db: DB, actor: ID, unitId: ID, stageId: ID) {
@@ -124,13 +127,69 @@ export function requestInspection(
   const what = input.kind === 'before' ? 'Check before work' : input.kind === 'survey' ? 'Check the marking' : 'Inspection'
   ping(db, actor, insp.inspectorId, `${what} asked for`, `${insp.code}: ${label(db, unit, stage.id)}`, unit.projectId)
   log(db, unit.projectId, actor, `asked QC to ${input.kind === 'before' ? 'check before starting' : 'inspect'} ${label(db, unit, stage.id)} (${insp.code})`)
+  void syncMutation('POST', '/v1/build/inspections', {
+    projectId: unit.projectId,
+    unitId: unit.id,
+    stageId: stage.id,
+    unitStageId: us.id,
+    kind: input.kind,
+    inspectorId: insp.inspectorId,
+    note: insp.note ?? null,
+    photos: insp.photos,
+    checks: insp.checks,
+  }, 'inspection.create', {
+    id: insp.id,
+    code: insp.code,
+    projectId: unit.projectId,
+    unitId: unit.id,
+    stageId: stage.id,
+    unitStageId: us.id,
+    kind: input.kind,
+    inspectorId: insp.inspectorId,
+    note: insp.note,
+    photos: insp.photos,
+    checks: insp.checks,
+    requestedAt: insp.requestedAt,
+  })
   return insp.id
+}
+
+function syncInspection(i: Inspection) {
+  void syncMutation('PATCH', `/v1/build/inspections/${encodeURIComponent(i.id)}`, {
+    status: i.status,
+    round: i.round,
+    note: i.note ?? null,
+    photos: i.photos,
+    checks: i.checks,
+    observations: i.observations,
+  }, 'inspection.update', {
+    id: i.id,
+    projectId: i.projectId,
+    status: i.status,
+    round: i.round,
+    photos: i.photos,
+    checks: i.checks,
+    observations: i.observations,
+    decidedAt: i.decidedAt,
+  })
+}
+
+export function reassignInspection(db: DB, actor: ID, inspectionId: ID, inspectorId: ID) {
+  const i = db.inspections.find((x) => x.id === inspectionId)
+  if (!i || i.inspectorId === inspectorId) return
+  i.inspectorId = inspectorId
+  const unit = db.units.find((u) => u.id === i.unitId)
+  const target = db.users.find((u) => u.id === inspectorId)
+  ping(db, actor, inspectorId, 'Inspection assigned to you', `${i.code}: ${unit?.name ?? 'Unit'}`, i.projectId)
+  log(db, i.projectId, actor, `reassigned ${i.code} to ${target?.name ?? 'QC'}`)
+  void syncMutation('PATCH', `/v1/build/inspections/${encodeURIComponent(i.id)}/reassign`, { inspectorId }, 'inspection.update', { id: i.id, projectId: i.projectId, inspectorId })
 }
 
 export function setCheck(db: DB, _actor: ID, inspectionId: ID, index: number, result: CheckResult | undefined) {
   const i = db.inspections.find((x) => x.id === inspectionId)
   if (!i || i.status !== 'requested' || !i.checks[index]) return
   i.checks[index].result = result
+  syncInspection(i)
 }
 
 /** Minor faults are fixed in 2 days; major ones become an NCR with a week */
@@ -147,12 +206,14 @@ export function addObservation(db: DB, _actor: ID, inspectionId: ID, input: { te
     ncrCode = `NCR-${String(db.counters.NCR).padStart(3, '0')}`
   }
   i.observations.push({ id: nextId(db, 'ob'), ...input, ncrCode, status: 'open', raisedAt: nowISO() })
+  syncInspection(i)
 }
 
 export function removeObservation(db: DB, _actor: ID, inspectionId: ID, obsId: ID) {
   const i = db.inspections.find((x) => x.id === inspectionId)
   if (!i || i.status !== 'requested') return
   i.observations = i.observations.filter((o) => o.id !== obsId || o.status !== 'open' || !!o.fixedAt)
+  syncInspection(i)
 }
 
 /** QC on a reinspection: the fix holds, or it does not */
@@ -168,6 +229,7 @@ export function verifyObservation(db: DB, _actor: ID, inspectionId: ID, obsId: I
     o.closedAt = undefined
     o.fixBy = fixByFor(o.severity)
   }
+  syncInspection(i)
 }
 
 export function canApprove(i: Inspection) {
@@ -211,6 +273,10 @@ export function decideInspection(db: DB, actor: ID, inspectionId: ID, decision: 
     }
     log(db, unit.projectId, actor, `sent ${what} back with ${open.length} ${open.length === 1 ? 'fault' : 'faults'} (${i.code})`)
   }
+  syncInspection(i)
+  if (decision === 'approve' && i.kind !== 'before') {
+    void syncMutation('PATCH', `/v1/build/units/${encodeURIComponent(unit.id)}`, { doneThrough: unit.doneThrough }, 'unit.update', { id: unit.id, projectId: unit.projectId, doneThrough: unit.doneThrough })
+  }
 }
 
 export function markFixed(db: DB, actor: ID, inspectionId: ID, obsId: ID, note: string, photo?: Photo) {
@@ -222,6 +288,7 @@ export function markFixed(db: DB, actor: ID, inspectionId: ID, obsId: ID, note: 
   o.fixedPhoto = photo
   o.fixedAt = nowISO()
   void actor
+  syncInspection(i)
 }
 
 export function askReinspection(db: DB, actor: ID, inspectionId: ID) {
@@ -239,6 +306,7 @@ export function askReinspection(db: DB, actor: ID, inspectionId: ID) {
   us.status = i.kind === 'before' ? 'check_before' : 'qc'
   ping(db, actor, i.inspectorId, 'Reinspection asked for', `${i.code}: ${label(db, unit, i.stageId)}`, unit.projectId)
   log(db, unit.projectId, actor, `fixed the faults on ${label(db, unit, i.stageId)} and asked QC to look again (${i.code})`)
+  syncInspection(i)
 }
 
 /** This week's plan for an engineer, made on first use */
@@ -259,16 +327,28 @@ export function addPlanLines(db: DB, actor: ID, projectId: ID, engineerId: ID, l
     plan.lines.push({ id: nextId(db, 'pl'), ...l })
   }
   log(db, projectId, actor, `added ${lines.length} ${lines.length === 1 ? 'line' : 'lines'} to the week plan`)
+  void syncMutation('POST', '/v1/sync/mutations', {
+    mutations: [{ id: `wp-${Date.now()}`, kind: 'week_plan.save', payload: { id: plan.id, projectId, engineerId, weekOf: plan.weekOf, postedAt: plan.postedAt, lines: plan.lines } }],
+  }, 'week_plan.save', { id: plan.id, projectId, engineerId, weekOf: plan.weekOf, lines: plan.lines })
 }
 
 export function removePlanLine(db: DB, _actor: ID, planId: ID, lineId: ID) {
   const plan = db.weekPlans.find((p) => p.id === planId)
-  if (plan) plan.lines = plan.lines.filter((l) => l.id !== lineId)
+  if (!plan) return
+  plan.lines = plan.lines.filter((l) => l.id !== lineId)
+  void syncMutation('POST', '/v1/sync/mutations', {
+    mutations: [{ id: `wp-${Date.now()}`, kind: 'week_plan.save', payload: { id: plan.id, projectId: plan.projectId, engineerId: plan.engineerId, weekOf: plan.weekOf, postedAt: plan.postedAt, lines: plan.lines } }],
+  }, 'week_plan.save', { id: plan.id, projectId: plan.projectId, engineerId: plan.engineerId, weekOf: plan.weekOf, lines: plan.lines })
 }
 
 export function togglePlanLine(db: DB, _actor: ID, planId: ID, lineId: ID) {
-  const l = db.weekPlans.find((p) => p.id === planId)?.lines.find((x) => x.id === lineId)
-  if (l?.text) l.done = !l.done
+  const plan = db.weekPlans.find((p) => p.id === planId)
+  const l = plan?.lines.find((x) => x.id === lineId)
+  if (!plan || !l?.text) return
+  l.done = !l.done
+  void syncMutation('POST', '/v1/sync/mutations', {
+    mutations: [{ id: `wp-${Date.now()}`, kind: 'week_plan.save', payload: { id: plan.id, projectId: plan.projectId, engineerId: plan.engineerId, weekOf: plan.weekOf, postedAt: plan.postedAt, lines: plan.lines } }],
+  }, 'week_plan.save', { id: plan.id, projectId: plan.projectId, engineerId: plan.engineerId, weekOf: plan.weekOf, lines: plan.lines })
 }
 
 /** Save marks on a photo wherever it is kept: inspections, faults, stage photos, daily reports, site updates */

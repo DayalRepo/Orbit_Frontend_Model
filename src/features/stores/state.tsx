@@ -1,4 +1,4 @@
-import { GRNSheet, ImportSheet, IndentSheet, IssueSheet, MaterialRequestSheet, POSheet } from './sheets'
+import { GRNSheet, ImportSheet, IndentSheet, IssueSheet, MaterialRequestSheet, POSheet, ReturnMaterialSheet } from './sheets'
 import { useStoresUI } from './ui'
 import { TakeBackSheet, UseSheet } from './MaterialUse'
 
@@ -16,5 +16,6 @@ export function StoresOverlays() {
     case 'import': return <ImportSheet projectId={form.projectId} onClose={close} />
     case 'use': return <UseSheet unitId={form.unitId} itemId={form.itemId} onClose={close} />
     case 'takeback': return <TakeBackSheet returnId={form.returnId} onClose={close} />
+    case 'return': return <ReturnMaterialSheet {...form} onClose={close} />
   }
 }

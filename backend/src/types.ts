@@ -1,5 +1,6 @@
 export type RoleKey =
   | 'executive'
+  | 'project_lead'
   | 'project_manager'
   | 'site_engineer'
   | 'qc'
@@ -28,9 +29,8 @@ export interface WorkerEnv {
   TWILIO_AUTH_TOKEN?: string
   TWILIO_FROM_NUMBER?: string
   PUBLIC_MEDIA_BASE_URL?: string
+  TURNSTILE_SECRET_KEY?: string
   REDIS_URL?: string
-  REDIS_REST_URL?: string
-  REDIS_REST_TOKEN?: string
   STORAGE_BACKEND?: string
 }
 
@@ -47,6 +47,7 @@ export interface AuthUser {
   email: string | null
   unitsLabel: string | null
   avatarKey: string | null
+  avatarUrl: string | null
   isDemoAccount: boolean
   projectIds: string[]
   towerIds: string[]
@@ -55,6 +56,7 @@ export interface AuthUser {
 
 export interface AppVariables {
   auth: AuthUser
+  sessionId: string
   requestId: string
   ipHash: string
   sessionBookmark?: string

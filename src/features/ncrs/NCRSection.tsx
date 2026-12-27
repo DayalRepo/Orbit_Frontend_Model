@@ -30,6 +30,8 @@ export function NCRSection({ projectId, scope }: { projectId: ID; scope: Scope }
   const [editing, setEditing] = useState<NCR | 'new' | null>(null)
   const [detail, setDetail] = useState<NCR | null>(null)
   const [deleting, setDeleting] = useState<NCR | null>(null)
+  const [workflow, setWorkflow] = useState<{ ncr: NCR; mode: 'submit_rework' | 'close' | 'reject_rework' } | null>(null)
+  const [workflowNote, setWorkflowNote] = useState('')
 
   const projectNCRs = useMemo(
     () => (ncrs ?? []).filter((n) => n.projectId === projectId),
@@ -41,7 +43,8 @@ export function NCRSection({ projectId, scope }: { projectId: ID; scope: Scope }
     [users, projectId],
   )
 
-  const canVerify = ['executive', 'project_manager', 'qc'].includes(scope.user.role)
+  const canVerify = ['executive', 'project_lead', 'project_manager', 'qc', 'safety'].includes(scope.user.role)
+  const canDeleteNCR = (ncr: NCR) => canVerify || (ncr.raisedById === scope.user.id && ncr.status === 'open')
 
   return (
     <div className="space-y-4">
@@ -93,8 +96,8 @@ export function NCRSection({ projectId, scope }: { projectId: ID; scope: Scope }
                       size="sm"
                       variant="primary"
                       onClick={() => {
-                        updateNCR(ncr.id, { status: 'awaiting_qc', reworkNote: 'Rectified and ready for QC re-check.' })
-                        toast(`${ncr.ncrCode} submitted for QC verification`)
+                        setWorkflow({ ncr, mode: 'submit_rework' })
+                        setWorkflowNote(ncr.reworkNote || '')
                       }}
                     >
                       Submit rework
@@ -107,8 +110,8 @@ export function NCRSection({ projectId, scope }: { projectId: ID; scope: Scope }
                         variant="primary"
                         icon={<CheckCircle2 size={14} />}
                         onClick={() => {
-                          updateNCR(ncr.id, { status: 'closed', verificationNote: 'Verified compliant on site.' })
-                          toast(`${ncr.ncrCode} verified & closed`)
+                          setWorkflow({ ncr, mode: 'close' })
+                          setWorkflowNote('')
                         }}
                       >
                         Close NCR
@@ -117,8 +120,8 @@ export function NCRSection({ projectId, scope }: { projectId: ID; scope: Scope }
                         size="sm"
                         icon={<RotateCcw size={14} />}
                         onClick={() => {
-                          updateNCR(ncr.id, { status: 'in_rework', verificationNote: 'Defect still present — rework again.' })
-                          toast(`${ncr.ncrCode} sent back for rework`)
+                          setWorkflow({ ncr, mode: 'reject_rework' })
+                          setWorkflowNote('')
                         }}
                       >
                         Rework
@@ -128,9 +131,11 @@ export function NCRSection({ projectId, scope }: { projectId: ID; scope: Scope }
                   <IconButton label="Edit NCR" onClick={() => setEditing(ncr)}>
                     <Pencil size={15} />
                   </IconButton>
-                  <IconButton label="Delete NCR" onClick={() => setDeleting(ncr)}>
-                    <Trash2 size={15} className="text-bad" />
-                  </IconButton>
+                  {canDeleteNCR(ncr) && (
+                    <IconButton label="Delete NCR" onClick={() => setDeleting(ncr)}>
+                      <Trash2 size={15} className="text-bad" />
+                    </IconButton>
+                  )}
                 </div>
               </div>
             )
@@ -176,6 +181,83 @@ export function NCRSection({ projectId, scope }: { projectId: ID; scope: Scope }
               </div>
             </div>
             <AttachmentGallery projectId={projectId} entityKind="ncr" entityId={detail.id} />
+          </div>
+        </Sheet>
+      )}
+
+      {workflow && (
+        <Sheet
+          title={
+            workflow.mode === 'submit_rework'
+              ? `Submit rework · ${workflow.ncr.ncrCode}`
+              : workflow.mode === 'close'
+                ? `Verify & close · ${workflow.ncr.ncrCode}`
+                : `Send back for rework · ${workflow.ncr.ncrCode}`
+          }
+          onClose={() => setWorkflow(null)}
+          footer={
+            <>
+              <Button onClick={() => setWorkflow(null)}>Cancel</Button>
+              <Button
+                variant={workflow.mode === 'reject_rework' ? 'danger' : 'primary'}
+                onClick={() => {
+                  const note = workflowNote.trim()
+                  if (workflow.mode === 'submit_rework') {
+                    updateNCR(workflow.ncr.id, {
+                      status: 'awaiting_qc',
+                      reworkNote: note || 'Rectification completed and ready for QC inspection.',
+                    })
+                    toast(`${workflow.ncr.ncrCode} submitted for QC verification`)
+                  } else if (workflow.mode === 'close') {
+                    updateNCR(workflow.ncr.id, {
+                      status: 'closed',
+                      verificationNote: note || 'Verified compliant on site.',
+                    })
+                    toast(`${workflow.ncr.ncrCode} verified & closed`)
+                  } else {
+                    updateNCR(workflow.ncr.id, {
+                      status: 'in_rework',
+                      verificationNote: note || 'Rectification incomplete — rework required.',
+                    })
+                    toast(`${workflow.ncr.ncrCode} sent back for rework (Round ${workflow.ncr.reworkRound + 1})`)
+                  }
+                  setWorkflow(null)
+                }}
+              >
+                {workflow.mode === 'submit_rework'
+                  ? 'Submit for QC'
+                  : workflow.mode === 'close'
+                    ? 'Verify & close'
+                    : 'Request rework'}
+              </Button>
+            </>
+          }
+        >
+          <div className="space-y-4">
+            <label className="block">
+              <span className="text-label font-medium text-ink">
+                {workflow.mode === 'submit_rework'
+                  ? 'Rectification summary'
+                  : workflow.mode === 'close'
+                    ? 'QC verification note'
+                    : 'What still needs rework?'}
+              </span>
+              <textarea
+                rows={3}
+                autoFocus
+                value={workflowNote}
+                onChange={(e) => setWorkflowNote(e.target.value)}
+                placeholder={
+                  workflow.mode === 'submit_rework'
+                    ? 'Describe corrective work completed (cover blocks replaced, grouting cured, etc.)'
+                    : workflow.mode === 'close'
+                      ? 'Inspection check result, tolerances verified…'
+                      : 'Specify exact remaining defects for Round ' + (workflow.ncr.reworkRound + 1)
+                }
+                className="mt-1 w-full rounded-control border border-line-strong bg-surface p-2.5 text-body"
+              />
+            </label>
+            <AttachmentGallery projectId={projectId} entityKind="ncr" entityId={workflow.ncr.id} />
           </div>
         </Sheet>
       )}

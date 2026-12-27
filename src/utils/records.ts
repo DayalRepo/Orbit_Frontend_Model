@@ -93,16 +93,16 @@ export function summarise(data: ScopedData, db: DB, ref: RecordRef): RecordSumma
       return { code: x.code, title: `${item?.name ?? 'Material'}, ${x.qty} ${item?.unit ?? ''}${unit ? ` for ${unit.name}` : ''}`, kindLabel, projectId: x.projectId }
     }
     case 'ncr': {
-      const ncr = db.ncrs?.find((x) => x.id === ref.id)
-      return ncr ? { code: ncr.ncrCode, title: ncr.title, kindLabel, projectId: ncr.projectId } : null
+      const ncr = r as NonNullable<ScopedData['ncrs']>[number]
+      return { code: ncr.ncrCode, title: ncr.title, kindLabel, projectId: ncr.projectId }
     }
     case 'material_pass': {
-      const p = db.materialPasses?.find((x) => x.id === ref.id)
-      return p ? { code: p.passCode, title: p.title, kindLabel, projectId: p.projectId } : null
+      const p = r as NonNullable<ScopedData['materialPasses']>[number]
+      return { code: p.passCode, title: p.title, kindLabel, projectId: p.projectId }
     }
     case 'invoice': {
-      const inv = db.invoices?.find((x) => x.id === ref.id)
-      return inv ? { code: inv.invoiceCode, title: inv.title, kindLabel, projectId: inv.projectId } : null
+      const inv = r as NonNullable<ScopedData['invoices']>[number]
+      return { code: inv.invoiceCode, title: inv.title, kindLabel, projectId: inv.projectId }
     }
   }
 }

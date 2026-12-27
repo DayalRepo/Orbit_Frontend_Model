@@ -5,11 +5,13 @@ import { normalizePhoneE164, randomToken, sha256Hex, signJwt } from '../lib/cryp
 import { OtpError, sendOtpChallenge, verifyOtpChallenge } from '../lib/otp'
 import { getJwtSecret, loadAuthUser, requireAuth } from '../middleware/auth'
 import { writeAuditLog } from '../lib/audit'
+import { ACTIVE_SITE_ROLES, isRoleActive } from '../lib/roles'
 
 export const authRoutes = new Hono<HonoAppEnv>()
 
 const requestOtpSchema = z.object({
   phone: z.string().min(8).max(20),
+  turnstileToken: z.string().max(2048).optional(),
 })
 
 const verifyOtpSchema = z.object({
@@ -38,6 +40,23 @@ authRoutes.post('/request-otp', async (c) => {
     return c.json({ error: 'Use a valid E.164 mobile number (e.g. +919000000001).', code: 'INVALID_PHONE' }, 400)
   }
 
+  // Optional free Cloudflare Turnstile bot protection for web OTP requests when configured
+  if (c.env.TURNSTILE_SECRET_KEY && parsed.data.turnstileToken) {
+    const verifyRes = await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        secret: c.env.TURNSTILE_SECRET_KEY,
+        response: parsed.data.turnstileToken,
+        remoteip: c.req.header('cf-connecting-ip') || '',
+      }),
+    }).catch(() => null)
+    const verifyJson = verifyRes ? ((await verifyRes.json().catch(() => null)) as { success?: boolean } | null) : null
+    if (!verifyJson?.success) {
+      return c.json({ error: 'Bot verification failed. Please retry.', code: 'TURNSTILE_FAILED' }, 403)
+    }
+  }
+
   // Direct DB onboarding: only pre-registered active mobile numbers can sign in
   const user = await c.env.DB.prepare(
     `SELECT id, name, role, is_demo_account FROM users
@@ -51,6 +70,16 @@ authRoutes.post('/request-otp', async (c) => {
       {
         error: 'This mobile number is not onboarded yet. Ask your project admin to add your number.',
         code: 'NUMBER_NOT_REGISTERED',
+      },
+      403,
+    )
+  }
+
+  if (!isRoleActive(user.role)) {
+    return c.json(
+      {
+        error: 'This role is scheduled for Phase 2 rollout and is currently paused. Contact your Orbit administrator.',
+        code: 'ROLE_DEFERRED',
       },
       403,
     )
@@ -215,14 +244,25 @@ authRoutes.post('/refresh', async (c) => {
 
 authRoutes.post('/logout', requireAuth, async (c) => {
   const user = c.get('auth')
+  const currentSid = c.get('sessionId')
   const body = (await c.req.json().catch(() => ({}))) as { refreshToken?: string }
+
+  // Always revoke the active JWT session ID even when refreshToken is omitted
+  if (currentSid) {
+    await c.env.DB.prepare(
+      `UPDATE sessions SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND user_id = ?`,
+    )
+      .bind(currentSid, user.id)
+      .run()
+    await c.env.KV.put(`revoked:sid:${currentSid}`, '1', { expirationTtl: ACCESS_TTL_SECONDS + 60 })
+  }
 
   if (body.refreshToken) {
     const hash = await sha256Hex(body.refreshToken)
     const row = await c.env.DB.prepare(`SELECT id FROM sessions WHERE refresh_token_hash = ? AND user_id = ?`)
       .bind(hash, user.id)
       .first<{ id: string }>()
-    if (row) {
+    if (row && row.id !== currentSid) {
       await c.env.DB.prepare(
         `UPDATE sessions SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`,
       )
@@ -247,21 +287,42 @@ authRoutes.get('/me', requireAuth, (c) => {
   return c.json({ user: c.get('auth') })
 })
 
-// Public endpoint listing demo test accounts ONLY when ALLOW_DEMO_OTP is enabled (never exposes real users)
+// Public endpoint listing active Phase 1 demo test accounts ONLY when ALLOW_DEMO_OTP is enabled (never exposes real users)
 authRoutes.get('/demo-accounts', async (c) => {
   if (c.env.ALLOW_DEMO_OTP === 'false') {
     return c.json({ enabled: false, accounts: [] })
   }
+  const cfCache =
+    typeof caches !== 'undefined' && 'default' in caches
+      ? (caches as unknown as { default: Cache }).default
+      : null
+  const cacheReq = new Request(c.req.url, { method: 'GET' })
+  if (cfCache) {
+    const cached = await cfCache.match(cacheReq)
+    if (cached) return cached
+  }
+
+  const placeholders = ACTIVE_SITE_ROLES.map(() => '?').join(', ')
   const rows = await c.env.DB.prepare(
     `SELECT id, name, title, role, department, phone_e164, units_label
      FROM users
      WHERE is_demo_account = 1 AND is_active = 1 AND deleted_at IS NULL
+       AND role IN (${placeholders})
      ORDER BY phone_e164 ASC`,
-  ).all()
+  )
+    .bind(...ACTIVE_SITE_ROLES)
+    .all()
 
-  return c.json({
+  const payload = {
     enabled: true,
     seedOtpHint: c.env.DEMO_OTP_CODE || '123456',
+    activeRoles: ACTIVE_SITE_ROLES,
     accounts: rows.results,
-  })
+  }
+  const resp = c.json(payload)
+  resp.headers.set('Cache-Control', 'public, max-age=60')
+  if (cfCache) {
+    c.executionCtx?.waitUntil(cfCache.put(cacheReq, resp.clone()))
+  }
+  return resp
 })

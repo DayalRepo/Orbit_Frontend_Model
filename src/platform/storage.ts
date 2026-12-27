@@ -43,17 +43,8 @@ export function createOrbitStorage(): StateStorage {
   return {
     getItem: async (k) => {
       try {
-        const target = SAFE_FILE(k)
-        const dir = await Filesystem.readdir({ path: '', directory: Directory.Data })
-        if (!dir.files.some((f) => f.name === target)) {
-          try {
-            return localStorage.getItem(k)
-          } catch {
-            return null
-          }
-        }
         const res = await Filesystem.readFile({
-          path: target,
+          path: SAFE_FILE(k),
           directory: Directory.Data,
           encoding: Encoding.UTF8,
         })

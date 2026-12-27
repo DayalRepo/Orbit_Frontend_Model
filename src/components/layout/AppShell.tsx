@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Network } from '@capacitor/network'
 import { Plus, Search, WifiOff } from 'lucide-react'
-import { Link, Outlet, useLocation, useMatch, useSearchParams } from 'react-router-dom'
+import { Link, Outlet, useLocation, useMatch, useNavigate, useSearchParams } from 'react-router-dom'
 import { IconButton } from '@/components/ui/controls'
 import { getPlatformIconSpec } from '@/components/ui/Icon'
 import { OrbitLogo } from '@/components/ui/ArchMark'
@@ -10,7 +10,7 @@ import { isNativePlatform } from '@/platform/runtime'
 import { Avatar } from '@/components/ui/display'
 import { ActionSheet, Toaster } from '@/components/ui/overlays'
 import { parseRecordParam } from '@/components/records/useRecord'
-import { PERSONA_LABEL } from '@/data/users'
+import { ROLE_LABELS } from '@/config/roles'
 import { worksOnOneProject } from '@/utils/permissions'
 import { useOrbit } from '@/store/useOrbitStore'
 import { useShell } from '@/store/shell'
@@ -21,6 +21,8 @@ import { FormHost } from '@/features/forms/FormHost'
 import { RecordDrawer } from '@/features/records/RecordDrawer'
 import { BuildOverlays } from '@/features/build/UnitDrawer'
 import { useBuildUI } from '@/features/build/model'
+import { useStoresUI } from '@/features/stores/ui'
+import { useLiveSync } from '@/services/useLiveSync'
 import { NotificationsPanel } from './NotificationsPanel'
 import { SearchPalette } from './SearchPalette'
 import { AccountMenu } from './AccountMenu'
@@ -78,7 +80,7 @@ function CreateFab() {
         data-tour="new"
         aria-label="Add"
         className={cn(
-          'mobile-bottom-chrome fixed bottom-[calc(76px+var(--safe-bottom))] right-4 z-30 flex size-12 items-center justify-center bg-tint text-on-tint shadow-fab transition-all active:scale-95 md:hidden',
+          'mobile-bottom-chrome fixed bottom-[calc(82px+var(--safe-bottom))] right-4 z-30 flex size-12 items-center justify-center bg-tint text-on-tint shadow-fab transition-all active:scale-95 md:hidden',
           iconSpec.platform === 'ios' ? 'rounded-full' : 'rounded-[14px]',
         )}
       >
@@ -124,9 +126,18 @@ function MobileProjectBar() {
   )
 }
 
+/** Dismisses any open transient overlays/drawers so nav bar clicks ALWAYS switch screens immediately */
+export function dismissTransientOverlays() {
+  useBuildUI.getState().close()
+  useStoresUI.getState().close()
+  const ui = useUI.getState()
+  if (ui.form) ui.closeForm()
+  if (ui.searchOpen) ui.setSearchOpen(false)
+  if (ui.notificationsOpen) ui.setNotificationsOpen(false)
+}
+
 function MobileHeader() {
   const setSearch = useUI((s) => s.setSearchOpen)
-  const persona = useOrbit((s) => s.persona)
   const { user, selected } = useScope()
   const iconSpec = getPlatformIconSpec()
   const isAndroid = iconSpec.platform === 'android'
@@ -135,7 +146,7 @@ function MobileHeader() {
     ? `${tower.name} · ${selected?.shortName}`
     : worksOnOneProject(user) && selected
       ? selected.shortName
-      : PERSONA_LABEL[persona]
+      : ROLE_LABELS[user.role] ?? user.title
 
   return (
     <header
@@ -171,29 +182,50 @@ function MobileHeader() {
 function BottomNav() {
   const { phone } = useRoleNav()
   const { pathname } = useLocation()
+  const navigate = useNavigate()
   const iconSpec = getPlatformIconSpec()
   const isAndroid = iconSpec.platform === 'android'
+
+  // Determine exact active item without `/projects/:id` colliding with `/projects/:id/stores` or `/projects/:id/passes`
+  const matchTab = (to: string) => {
+    const clean = to.split('?')[0]
+    if (pathname === clean) return true
+    if (clean === '/projects') return pathname === '/projects' || pathname.startsWith('/projects/')
+    // If another tab is a deeper path under `clean`, only match `clean` exactly
+    const hasDeeperSibling = phone.some((p) => {
+      const other = p.to.split('?')[0]
+      return other !== clean && other.startsWith(`${clean}/`)
+    })
+    if (hasDeeperSibling) return pathname === clean
+    return pathname.startsWith(`${clean}/`)
+  }
+
   return (
     <nav
       className={cn(
-        'mobile-bottom-chrome pb-safe fixed inset-x-0 bottom-0 z-30 grid border-t border-line md:hidden',
-        isAndroid ? 'bg-surface' : 'bg-canvas/90 backdrop-blur-xl',
+        'mobile-bottom-chrome pb-safe pointer-events-auto fixed inset-x-0 bottom-0 z-40 grid border-t border-line md:hidden',
+        isAndroid ? 'bg-surface' : 'bg-canvas/95 backdrop-blur-xl',
       )}
-      style={{ gridTemplateColumns: `repeat(${phone.length}, minmax(0, 1fr))` }}
+      style={{ gridTemplateColumns: `repeat(${Math.max(1, phone.length)}, minmax(0, 1fr))` }}
       aria-label="Primary"
     >
       {phone.map(({ to, label, short, icon: Icon, count }) => {
-        const isActive = pathname === to || pathname.startsWith(`${to}/`)
+        const isActive = matchTab(to)
         return (
           <Link
             key={to}
             to={to}
-            onClick={() => hapticLight()}
+            onClick={(e) => {
+              e.preventDefault()
+              hapticLight()
+              dismissTransientOverlays()
+              navigate(to)
+            }}
             data-tour={navTour(to)}
             aria-current={isActive ? 'page' : undefined}
             className={cn(
-              'relative flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium leading-tight',
-              isAndroid ? 'h-[62px]' : 'h-[54px]',
+              'relative flex touch-manipulation select-none flex-col items-center justify-center gap-0.5 text-[11px] font-medium leading-tight active:opacity-75',
+              isAndroid ? 'min-h-[62px] py-1' : 'min-h-[54px] py-1',
               isActive ? 'text-ink' : 'text-ink-3',
             )}
           >
@@ -225,8 +257,10 @@ export function AppShell() {
   const collapsed = useShell((s) => s.collapsed)
   useShortcuts()
   useRememberOpened()
+  useLiveSync()
 
   useEffect(() => {
+    dismissTransientOverlays()
     window.scrollTo(0, 0)
   }, [pathname])
 

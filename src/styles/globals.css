@@ -22,8 +22,8 @@
 
   /* Type */
   --color-ink: #1b1a18;
-  --color-ink-2: #66625b;
-  --color-ink-3: #9e9a92;
+  --color-ink-2: #5c5851;
+  --color-ink-3: #76726b;
 
   /* Interactive: the one colour that means "you can tap this" */
   --color-tint: #2563eb;
@@ -234,8 +234,8 @@
   --color-line-strong: #3d3b37;
 
   --color-ink: #ecebe7;
-  --color-ink-2: #a5a29b;
-  --color-ink-3: #6f6c66;
+  --color-ink-2: #aeaba4;
+  --color-ink-3: #8c8880;
 
   --color-tint: #5b84f6;
   --color-tint-press: #4a72e6;

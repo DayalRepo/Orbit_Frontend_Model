@@ -14,24 +14,6 @@ services:
       retries: 5
     restart: unless-stopped
 
-  orbit-postgres:
-    image: pgvector/pgvector:pg18
-    container_name: orbit-postgres
-    ports:
-      - "5433:5432"
-    environment:
-      POSTGRES_DB: orbit_analytics
-      POSTGRES_USER: orbit
-      POSTGRES_PASSWORD: orbit-local-dev-password
-    volumes:
-      - orbit_postgres_data:/var/lib/postgresql
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U orbit -d orbit_analytics"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    restart: unless-stopped
-
   orbit-api:
     build:
       context: .
@@ -57,4 +39,3 @@ services:
 volumes:
   orbit_cf_state:
   orbit_redis_data:
-  orbit_postgres_data:

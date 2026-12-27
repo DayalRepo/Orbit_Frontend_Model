@@ -105,6 +105,10 @@ function createMemoryR2(): R2Bucket {
         writeHttpMetadata: (h: Headers) => h.set('Content-Type', entry.contentType),
       }
     },
+    delete: async (keys: string | string[]) => {
+      const list = Array.isArray(keys) ? keys : [keys]
+      for (const k of list) store.delete(k)
+    },
   } as unknown as R2Bucket
 }
 
@@ -458,5 +462,226 @@ describe('Orbit Cloudflare Worker full SQLite + R2 + KV integration', () => {
       body: JSON.stringify({ refreshToken: nextRefresh }),
     })
     expect(logout.status).toBe(200)
+
+    // Verify revoked JWT is immediately rejected
+    const afterLogout = await req('/v1/auth/me', {
+      headers: { Authorization: `Bearer ${nextAccess}` },
+    })
+    expect(afterLogout.status).toBe(401)
+  })
+
+  it('enforces RBAC security boundaries: SVG XSS block, non-QC NCR close block, PII redaction, real sync mutations & build/stores CRUD', async () => {
+    // Re-login as executive for admin checks
+    const reAuth = await req('/v1/auth/verify-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '+919000000001', otp: '123456' }),
+    })
+    const { accessToken: freshExec } = (await reAuth.json()) as { accessToken: string }
+
+    // 1. Non-admin GET /v1/admin/users strips other users' phone_e164 & email
+    const engUsersRes = await req('/v1/admin/users', {
+      headers: { Authorization: `Bearer ${engineerToken}` },
+    })
+    expect(engUsersRes.status).toBe(200)
+    const { users: engUsers } = (await engUsersRes.json()) as {
+      users: Array<{ id: string; phone_e164?: string }>
+    }
+    expect(engUsers.find((u) => u.id === 'u-arvind')?.phone_e164).toBeUndefined()
+
+    // 2. Site engineer cannot close an NCR (requires QC/PM/Executive)
+    const ncrCreate = await req('/v1/ncrs', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${engineerToken}` },
+      body: JSON.stringify({
+        projectId: 'p-meadows',
+        title: 'Plaster undulation check',
+        severity: 'major',
+        assignedToId: 'u-mahesh',
+        fixBy: '2026-12-30',
+      }),
+    })
+    expect(ncrCreate.status).toBe(201)
+    const { id: ncrId } = (await ncrCreate.json()) as { id: string }
+
+    const forbiddenClose = await req(`/v1/ncrs/${ncrId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${engineerToken}` },
+      body: JSON.stringify({ status: 'closed' }),
+    })
+    expect(forbiddenClose.status).toBe(403)
+
+    // 3. SVG upload is rejected to prevent stored inline XSS
+    const svgForm = new FormData()
+    svgForm.append('file', new Blob(['<svg onload="alert(1)"></svg>'], { type: 'image/svg+xml' }), 'xss.svg')
+    svgForm.append('projectId', 'p-meadows')
+    svgForm.append('entityKind', 'task')
+    svgForm.append('entityId', 't-1')
+    const svgRes = await req('/v1/media/upload', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${freshExec}` },
+      body: svgForm,
+    })
+    expect(svgRes.status).toBe(415)
+
+    // 4. Real POST /v1/sync/mutations persists offline task creation idempotently
+    const mutId = 'mut-offline-task-001'
+    const syncRes = await req('/v1/sync/mutations', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${engineerToken}` },
+      body: JSON.stringify({
+        mutations: [
+          {
+            id: mutId,
+            kind: 'task.create',
+            payload: {
+              id: 't-offline-001',
+              projectId: 'p-meadows',
+              title: 'Offline-queued rebar tie check',
+              assigneeId: 'u-mahesh',
+              dueDate: '2026-12-30',
+            },
+          },
+        ],
+      }),
+    })
+    expect(syncRes.status).toBe(200)
+    const syncBody = (await syncRes.json()) as { results: Array<{ status: string }> }
+    expect(syncBody.results[0]?.status).toBe('applied')
+
+    const tasksList = await req('/v1/tasks?projectId=p-meadows', {
+      headers: { Authorization: `Bearer ${engineerToken}` },
+    })
+    const { tasks } = (await tasksList.json()) as { tasks: Array<{ id: string }> }
+    expect(tasks.some((t) => t.id === 't-offline-001')).toBe(true)
+
+    // 5. Build (RFI) & Stores (Store Request) CRUD endpoints work end-to-end
+    const rfiRes = await req('/v1/build/rfis', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${engineerToken}` },
+      body: JSON.stringify({
+        projectId: 'p-meadows',
+        subject: 'Villa 120 balcony beam reinforcement clarity',
+        question: 'Confirm stirrup spacing near cantilever support.',
+        drawingRef: 'STR-V4-104',
+        sentToId: 'u-shalini',
+        responseBy: '2026-12-30',
+      }),
+    })
+    expect(rfiRes.status).toBe(201)
+
+    const srRes = await req('/v1/stores/requests', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${engineerToken}` },
+      body: JSON.stringify({
+        projectId: 'p-meadows',
+        itemId: 'boq-01-stl-12',
+        qty: 5,
+        neededBy: '2026-12-29',
+        note: 'Slab tying Road 7',
+      }),
+    })
+    expect(srRes.status).toBe(201)
+    const { id: srId } = (await srRes.json()) as { id: string }
+
+    // 6. Deferred role (procurement) is paused from Phase 1 login & hidden from demo-accounts
+    const deferredOtp = await req('/v1/auth/request-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '+919000000006' }),
+    })
+    expect(deferredOtp.status).toBe(403)
+    const demoRes = await req('/v1/auth/demo-accounts')
+    const demoJson = (await demoRes.json()) as { accounts: Array<{ role: string }> }
+    expect(demoJson.accounts.some((a) => a.role === 'project_lead')).toBe(true)
+    expect(demoJson.accounts.some((a) => a.role === 'procurement')).toBe(false)
+
+    // 7. Project Lead sees ALL 7 projects & finance, but cannot onboard users (Admin restricted to Exec/PM)
+    const plAuth = await req('/v1/auth/verify-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '+919000000050', otp: '123456', devicePlatform: 'android' }),
+    })
+    expect(plAuth.status).toBe(200)
+    const { accessToken: plToken, user: plUser } = (await plAuth.json()) as {
+      accessToken: string
+      user: { role: string; canSeeFinance: boolean }
+    }
+    expect(plUser.role).toBe('project_lead')
+    expect(plUser.canSeeFinance).toBe(true)
+
+    const plBoot = await req('/v1/bootstrap', {
+      headers: { Authorization: `Bearer ${plToken}` },
+    })
+    expect(plBoot.status).toBe(200)
+    const plData = (await plBoot.json()) as { projects: unknown[]; company: { slug: string } }
+    expect(plData.projects.length).toBe(7)
+    expect(plData.company.slug).toBe('hallmark-residences')
+
+    const plAdminForbidden = await req('/v1/admin/users', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${plToken}` },
+      body: JSON.stringify({
+        name: 'Blocked User',
+        phone: '+919888811111',
+        title: 'Site Engineer',
+        role: 'site_engineer',
+        projectIds: ['p-meadows'],
+      }),
+    })
+    expect(plAdminForbidden.status).toBe(403)
+
+    // 8. Store In-charge dashboard, issue note, extra material return from task, and warehouse check-in
+    const storeAuth = await req('/v1/auth/verify-otp', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ phone: '+919000000005', otp: '123456', devicePlatform: 'ios' }),
+    })
+    expect(storeAuth.status).toBe(200)
+    const { accessToken: storeToken } = (await storeAuth.json()) as { accessToken: string }
+
+    const dashRes = await req('/v1/stores/dashboard/p-meadows', {
+      headers: { Authorization: `Bearer ${storeToken}` },
+    })
+    expect(dashRes.status).toBe(200)
+    const dashBody = (await dashRes.json()) as { kpis: { toIssue: number; pendingReturns: number } }
+    expect(dashBody.kpis.toIssue).toBeGreaterThan(0)
+
+    const issueRes = await req('/v1/stores/issue-notes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${storeToken}` },
+      body: JSON.stringify({
+        projectId: 'p-meadows',
+        requestId: srId,
+        itemId: 'boq-01-stl-12',
+        qty: 5,
+        takenBy: 'Raju (Bar Bender)',
+      }),
+    })
+    expect(issueRes.status).toBe(201)
+    const issueBody = (await issueRes.json()) as { requestStatus: string }
+    expect(issueBody.requestStatus).toBe('issued')
+
+    const retCreate = await req('/v1/stores/returns', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${engineerToken}` },
+      body: JSON.stringify({
+        projectId: 'p-meadows',
+        itemId: 'boq-01-stl-12',
+        unitId: 'un-120',
+        linkedTaskId: 't-offline-001',
+        qty: 1.5,
+        reason: 'Surplus bars remaining after Villa 120 slab pour',
+      }),
+    })
+    expect(retCreate.status).toBe(201)
+    const { id: retId } = (await retCreate.json()) as { id: string }
+
+    const retReceive = await req(`/v1/stores/returns/${retId}/receive`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${storeToken}` },
+      body: JSON.stringify({ receivedQty: 1.5, conditionNote: 'Good straight lengths, stacked in Rack B' }),
+    })
+    expect(retReceive.status).toBe(200)
   })
 })

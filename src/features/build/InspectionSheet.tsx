@@ -6,7 +6,7 @@ import { Button, Field, Input, Segmented, Textarea } from '@/components/ui/contr
 import { Avatar, Status } from '@/components/ui/display'
 import { Sheet } from '@/components/ui/overlays'
 import { PhotoInput } from '@/features/forms/fields'
-import { act, markPhoto, addObservation, askReinspection, canApprove, decideInspection, fixByFor, markFixed, removeObservation, requestInspection, setCheck, surveyMarked, verifyObservation } from '@/store/build'
+import { act, markPhoto, addObservation, askReinspection, canApprove, decideInspection, fixByFor, markFixed, reassignInspection, removeObservation, requestInspection, setCheck, surveyMarked, verifyObservation } from '@/store/build'
 import { toast } from '@/store/ui'
 import { todayIST } from '@/data/clock'
 import { cn, fmtDate, fmtTime } from '@/utils/format'
@@ -40,7 +40,7 @@ export function PhotoViewer({ photo, onClose, onMark }: { photo: Photo; onClose:
         {marks.some((m) => m.comment) && (
           <ol className="flex w-full flex-col gap-1.5 rounded-[10px] bg-white/10 p-3 text-label text-white">
             {marks.map((m, i) => m.comment && (
-              <li key={m.id} className="flex gap-2"><span className="mt-px flex size-5 shrink-0 items-center justify-center rounded-full text-micro font-bold" style={{ background: MARK_HEX[m.colour], color: m.colour === 'yellow' ? '#1b1a18' : '#fff' }}>{i + 1}</span><span className="min-w-0">{m.comment}</span></li>
+              <li key={m.id} className="flex gap-2"><span className="mt-px flex size-5 shrink-0 items-center justify-center rounded-full text-micro font-semibold" style={{ background: MARK_HEX[m.colour], color: m.colour === 'yellow' ? '#1b1a18' : '#fff' }}>{i + 1}</span><span className="min-w-0">{m.comment}</span></li>
             ))}
           </ol>
         )}
@@ -98,9 +98,9 @@ const STATUS: Record<Inspection['status'], { label: string; tone: 'warn' | 'bad'
 
 function ObservationTag({ o }: { o: Observation }) {
   return o.severity === 'major' ? (
-    <span className="rounded-[5px] bg-bad-soft px-1.5 py-px text-micro font-bold text-bad">Major · {o.ncrCode}</span>
+    <span className="rounded-[5px] bg-bad-soft px-1.5 py-px text-micro font-semibold text-bad">Major · {o.ncrCode}</span>
   ) : (
-    <span className="rounded-[5px] bg-warn-soft px-1.5 py-px text-micro font-bold text-warn">Minor</span>
+    <span className="rounded-[5px] bg-warn-soft px-1.5 py-px text-micro font-semibold text-warn">Minor</span>
   )
 }
 
@@ -269,6 +269,9 @@ export function InspectionSheet({ id, onClose }: { id: string; onClose: () => vo
     </>
   )
 
+  const qcInspectors = db.users.filter((u) => u.role === 'qc' && u.isActive !== false && u.projectIds.includes(i.projectId))
+  const canReassign = (isQC || user.role === 'project_manager' || user.role === 'project_lead' || user.role === 'executive') && i.status === 'requested' && qcInspectors.length > 1
+
   return (
     <Sheet
       wide
@@ -291,7 +294,27 @@ export function InspectionSheet({ id, onClose }: { id: string; onClose: () => vo
           </div>
           <div className="flex items-center gap-2.5">
             <Avatar user={qc} size={30} />
-            <span className="min-w-0"><span className="block text-meta text-ink-3">QC</span><span className="block truncate text-label font-medium">{qc?.name}</span></span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-meta text-ink-3">QC</span>
+              {canReassign ? (
+                <select
+                  aria-label="Assign QC inspector"
+                  value={i.inspectorId}
+                  onChange={(e) => {
+                    const nextId = e.target.value
+                    act((draft, me) => reassignInspection(draft, me, i.id, nextId))
+                    toast(`Reassigned ${i.code}`)
+                  }}
+                  className="mt-0.5 w-full rounded-control border border-line-strong bg-surface px-2 py-1 text-label font-medium text-ink"
+                >
+                  {qcInspectors.map((u) => (
+                    <option key={u.id} value={u.id}>{u.name}</option>
+                  ))}
+                </select>
+              ) : (
+                <span className="block truncate text-label font-medium">{qc?.name}</span>
+              )}
+            </span>
           </div>
         </div>
 

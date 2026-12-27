@@ -37,6 +37,11 @@ export const users: User[] = [
     phone: '+91 90000 10001',
     responsibility: 'Approvals and problems sent to senior, for the whole company',
   }),
+  u('u-project-lead', 'Suresh Varma', 'Project Lead', 'project_lead', 'Projects', ALL, {
+    phone: '+91 90000 00050',
+    phoneE164: '+919000000050',
+    responsibility: 'Portfolio-wide site oversight across all villa & tower projects, 3D progress, stores, passes, QC and approvals',
+  }),
   u('u-vikram', 'Vikram Goud', 'Project Manager', 'project_manager', 'Projects', [P.meadows], {
     phone: '+91 90000 10008',
     responsibility: 'Runs Palm Meadows: the site engineers, QC, the store and the contractors',
@@ -98,9 +103,9 @@ export const users: User[] = [
     phone: '+91 90000 10011',
     responsibility: 'Finishing, waterproofing and outer wall',
   }),
-  u('u-meena', 'Meena Joshi', 'Safety Officer', 'safety', 'Safety', [P.treasor, P.skyrena], {
+  u('u-meena', 'Meena Joshi', 'Safety Officer', 'safety', 'Safety', [P.meadows, P.treasor, P.skyrena], {
     phone: '+91 90000 10012',
-    responsibility: 'Safety checks and safety problems',
+    responsibility: 'Site safety inspections, Permits-to-Work (PTW), hazard audits & toolbox talks',
   }),
   u('u-suresh', 'Suresh Babu', 'Site Engineer', 'site_engineer', 'Site Operations', [P.treasor], {
     towerIds: ['tw-treasor-b'],
@@ -153,8 +158,8 @@ export const users: User[] = [
   u('u-saiteja', 'Sai Teja', 'Site Engineer', 'site_engineer', 'Site Operations', [P.meadows], {
     towerIds: ['tw-mea-2'], phone: '+91 90000 10025', unitsLabel: '70 villas · Villas 331–400', responsibility: 'Villas 331 to 400, roads 17 to 20',
   }),
-  u('u-anitha', 'Anitha Reddy', 'QC Engineer', 'qc', 'Quality', [P.meadows], {
-    phone: '+91 90000 10026', responsibility: 'Inspections at Palm Meadows, before, during and after work. Faults and NCRs.',
+  u('u-anitha', 'Anitha Reddy', 'Quality Manager (QA/QC)', 'qc', 'Quality', [P.meadows], {
+    phone: '+91 90000 10026', responsibility: 'Leads QA/QC inspections, rework clearance, NCR verification and QC team workload at Palm Meadows.',
   }),
   // Each QC team works on one project only
   u('u-farida', 'Farida Begum', 'QC Engineer', 'qc', 'Quality', [P.treasor], {
@@ -238,16 +243,20 @@ export const orgs: Organisation[] = [
 
 export const PERSONA_USER: Record<PersonaId, string> = {
   executive: 'u-arvind',
+  project_lead: 'u-project-lead',
   project_manager: 'u-vikram',
   site_engineer: 'u-mahesh',
   qc: 'u-anitha',
+  safety: 'u-meena',
   stores: 'u-naresh',
 }
 
 export const PERSONA_LABEL: Record<PersonaId, string> = {
   executive: 'Executive Director',
+  project_lead: 'Project Lead',
   project_manager: 'Project Manager',
   site_engineer: 'Site Engineer',
-  qc: 'QC Engineer',
+  qc: 'QA/QC Manager',
+  safety: 'Safety Officer',
   stores: 'Stores In-charge',
 }

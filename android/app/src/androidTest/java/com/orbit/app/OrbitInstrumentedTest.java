@@ -1,4 +1,4 @@
-package com.hallmark.orbit;
+package com.orbit.app;
 
 import static org.junit.Assert.*;
 
@@ -14,6 +14,6 @@ public class OrbitInstrumentedTest {
     @Test
     public void useAppContext() {
         Context appContext = InstrumentationRegistry.getInstrumentation().getTargetContext();
-        assertEquals("com.hallmark.orbit", appContext.getPackageName());
+        assertEquals("com.orbit.app", appContext.getPackageName());
     }
 }

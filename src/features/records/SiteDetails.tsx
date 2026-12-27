@@ -1,7 +1,9 @@
 import { useState } from 'react'
-import { Download } from 'lucide-react'
+import { Download, Trash2 } from 'lucide-react'
 import { Button } from '@/components/ui/controls'
 import { DueText, Progress, PropertyRow, Status } from '@/components/ui/display'
+import { Sheet } from '@/components/ui/overlays'
+import { useRecord } from '@/components/records/useRecord'
 import { useOrbit } from '@/store/useOrbitStore'
 import { openForm, toast } from '@/store/ui'
 import { fileSize, fmtDate } from '@/utils/format'
@@ -51,10 +53,14 @@ function PhotoGrid({ photos }: { photos: Photo[] }) {
 export function DPRDetail({ id }: { id: string }) {
   const { allowed, user, db } = useScope()
   const review = useOrbit((s) => s.reviewDPR)
+  const deleteDPR = useOrbit((s) => s.deleteDPR)
+  const { close } = useRecord()
   const [dialog, setDialog] = useState(false)
+  const [confirmDel, setConfirmDel] = useState(false)
   const d = allowed.dprs.find((x) => x.id === id)!
   const ref: RecordRef = { kind: 'dpr', id }
   const canReview = can(user, 'dpr.review') && d.status === 'submitted'
+  const canDelete = user.role === 'executive' || user.role === 'project_manager' || (d.createdById === user.id && d.status === 'draft')
 
   return (
     <>
@@ -70,6 +76,9 @@ export function DPRDetail({ id }: { id: string }) {
         {canReview && <Button variant="primary" onClick={() => setDialog(true)}>Mark checked</Button>}
         {d.status === 'draft' && d.createdById === user.id && (
           <Button variant="primary" onClick={() => openForm({ kind: 'dpr', prefill: { draftId: id } })}>Finish report</Button>
+        )}
+        {canDelete && (
+          <Button variant="danger" icon={<Trash2 size={14} />} onClick={() => setConfirmDel(true)}>Delete</Button>
         )}
       </Header>
       <Text label="Work done" value={d.workCompleted} />
@@ -93,6 +102,30 @@ export function DPRDetail({ id }: { id: string }) {
       {dialog && (
         <NoteDialog title={`Check ${d.code}`} label="Note for the site team (if you want)" cta="Mark checked" optional onClose={() => setDialog(false)}
           onSubmit={(n) => { review(id, n); setDialog(false); toast('Daily report checked') }} />
+      )}
+      {confirmDel && (
+        <Sheet
+          title={`Delete ${d.code}?`}
+          onClose={() => setConfirmDel(false)}
+          footer={
+            <>
+              <Button onClick={() => setConfirmDel(false)}>Cancel</Button>
+              <Button
+                variant="danger"
+                onClick={() => {
+                  deleteDPR(id)
+                  toast(`Deleted ${d.code}`)
+                  setConfirmDel(false)
+                  close()
+                }}
+              >
+                Delete report
+              </Button>
+            </>
+          }
+        >
+          <p className="text-body text-ink-2">This removes daily report <strong>{d.code}</strong> ({fmtDate(d.date)}).</p>
+        </Sheet>
       )}
     </>
   )
@@ -156,8 +189,8 @@ export function DocumentDetail({ id }: { id: string }) {
           variant="primary"
           icon={<Download size={14} />}
           onClick={() => {
-            downloadDocument(d, db)
-            toast('Sample file saved')
+            void downloadDocument(d, db)
+            toast('File download started')
           }}
         >
           Download

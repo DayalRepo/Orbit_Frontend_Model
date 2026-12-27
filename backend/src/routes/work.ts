@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import type { HonoAppEnv } from '../types'
 import { requireAuth } from '../middleware/auth'
-import { canAccessProject, canDeleteRecord } from '../lib/scope'
+import { canAccessProject, canDeleteRecord, canVerifyQC, generateSafeCode } from '../lib/scope'
 import { writeAuditLog } from '../lib/audit'
 
 export const workRoutes = new Hono<HonoAppEnv>()
@@ -41,7 +41,10 @@ const issueCreateSchema = z.object({
   dueDate: z.string().min(8),
   status: z.enum(['open', 'in_progress', 'blocked', 'resolved']).default('open'),
   isDelayIssue: z.boolean().default(false),
-  delayCause: z.enum(['Material', 'Labour', 'Design', 'Approval', 'Equipment', 'Weather', 'Contractor']).nullable().optional(),
+  delayCause: z
+    .enum(['Material', 'Labour', 'Design', 'Approval', 'Equipment', 'Weather', 'Contractor'])
+    .nullable()
+    .optional(),
   delayDays: z.number().int().min(0).max(3650).default(0),
   linkedPassId: z.string().nullable().optional(),
   financialImpact: z.number().int().min(0).nullable().optional(),
@@ -54,6 +57,7 @@ const ncrCreateSchema = z.object({
   unitId: z.string().nullable().optional(),
   stageId: z.string().nullable().optional(),
   inspectionId: z.string().nullable().optional(),
+  linkedIssueId: z.string().nullable().optional(),
   title: z.string().min(2).max(200),
   description: z.string().max(2000).default(''),
   severity: z.enum(['minor', 'major', 'critical']).default('major'),
@@ -76,6 +80,9 @@ const ncrUpdateSchema = ncrCreateSchema.partial().extend({
 workRoutes.get('/tasks', async (c) => {
   const user = c.get('auth')
   const projectId = c.req.query('projectId')
+  if (projectId && !canAccessProject(user, projectId)) {
+    return c.json({ error: 'Forbidden', code: 'FORBIDDEN' }, 403)
+  }
   const rows = projectId
     ? await c.env.DB.prepare(
         `SELECT * FROM tasks WHERE project_id = ? AND deleted_at IS NULL ORDER BY due_date ASC`,
@@ -103,10 +110,11 @@ workRoutes.post('/tasks', async (c) => {
   }
 
   const id = `t-${crypto.randomUUID().slice(0, 8)}`
-  const code = `TASK-${Math.floor(1100 + Math.random() * 8800)}`
+  const code = generateSafeCode('TASK')
+  const completedAt = d.status === 'done' ? new Date().toISOString() : null
   await c.env.DB.prepare(
-    `INSERT INTO tasks (id, code, title, description, project_id, tower_id, unit_id, work_package_id, assignee_id, creator_id, due_date, priority, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO tasks (id, code, title, description, project_id, tower_id, unit_id, work_package_id, assignee_id, creator_id, due_date, priority, status, completed_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       id,
@@ -122,6 +130,7 @@ workRoutes.post('/tasks', async (c) => {
       d.dueDate,
       d.priority,
       d.status,
+      completedAt,
     )
     .run()
 
@@ -151,7 +160,10 @@ workRoutes.patch('/tasks/:id', async (c) => {
   if (!parsed.success) return c.json({ error: 'Invalid task update', code: 'VALIDATION_ERROR' }, 400)
   const d = parsed.data
   const nextStatus = d.status ?? String(existing.status)
-  const completedAt = nextStatus === 'done' ? new Date().toISOString() : null
+  const completedAt =
+    nextStatus === 'done'
+      ? (existing.completed_at as string | null) || new Date().toISOString()
+      : null
 
   await c.env.DB.prepare(
     `UPDATE tasks
@@ -196,7 +208,7 @@ workRoutes.delete('/tasks/:id', async (c) => {
     .bind(id)
     .first<Record<string, unknown>>()
   if (!existing) return c.json({ error: 'Task not found', code: 'NOT_FOUND' }, 404)
-  if (!canDeleteRecord(actor, String(existing.creator_id))) {
+  if (!canDeleteRecord(actor, String(existing.creator_id), String(existing.project_id))) {
     return c.json({ error: 'Not allowed to delete this task', code: 'FORBIDDEN' }, 403)
   }
 
@@ -224,6 +236,9 @@ workRoutes.delete('/tasks/:id', async (c) => {
 workRoutes.get('/issues', async (c) => {
   const user = c.get('auth')
   const projectId = c.req.query('projectId')
+  if (projectId && !canAccessProject(user, projectId)) {
+    return c.json({ error: 'Forbidden', code: 'FORBIDDEN' }, 403)
+  }
   const onlyDelays = c.req.query('delayOnly') === 'true'
   const sql = projectId
     ? `SELECT * FROM issues WHERE project_id = ? AND deleted_at IS NULL ${onlyDelays ? 'AND is_delay_issue = 1' : ''} ORDER BY created_at DESC`
@@ -256,9 +271,7 @@ workRoutes.post('/issues', async (c) => {
 
   const id = `i-${crypto.randomUUID().slice(0, 8)}`
   const isDelay = d.isDelayIssue || d.category === 'Delay'
-  const code = isDelay
-    ? `DLY-${Math.floor(2000 + Math.random() * 7900)}`
-    : `PROB-${Math.floor(3100 + Math.random() * 6800)}`
+  const code = generateSafeCode(isDelay ? 'DLY' : 'PROB')
 
   await c.env.DB.prepare(
     `INSERT INTO issues (id, code, title, category, description, project_id, tower_id, unit_id, work_package_id, location, priority, owner_id, creator_id, due_date, status, is_delay_issue, delay_cause, delay_days, linked_pass_id, financial_impact)
@@ -314,11 +327,14 @@ workRoutes.patch('/issues/:id', async (c) => {
   if (!parsed.success) return c.json({ error: 'Invalid issue update', code: 'VALIDATION_ERROR' }, 400)
   const d = parsed.data
   const nextStatus = d.status ?? String(existing.status)
-  const resolvedAt = nextStatus === 'resolved' ? new Date().toISOString() : null
+  const resolvedAt =
+    nextStatus === 'resolved'
+      ? (existing.resolved_at as string | null) || new Date().toISOString()
+      : null
 
   await c.env.DB.prepare(
     `UPDATE issues
-     SET title = ?, category = ?, description = ?, location = ?, priority = ?, owner_id = ?,
+     SET title = ?, category = ?, description = ?, unit_id = ?, location = ?, priority = ?, owner_id = ?,
          due_date = ?, status = ?, is_delay_issue = ?, delay_cause = ?, delay_days = ?,
          linked_pass_id = ?, financial_impact = ?, resolved_at = ?
      WHERE id = ?`,
@@ -327,6 +343,7 @@ workRoutes.patch('/issues/:id', async (c) => {
       d.title?.trim() ?? existing.title,
       d.category ?? existing.category,
       d.description?.trim() ?? existing.description,
+      d.unitId !== undefined ? d.unitId : existing.unit_id,
       d.location?.trim() ?? existing.location,
       d.priority ?? existing.priority,
       d.ownerId ?? existing.owner_id,
@@ -363,7 +380,7 @@ workRoutes.delete('/issues/:id', async (c) => {
     .bind(id)
     .first<Record<string, unknown>>()
   if (!existing) return c.json({ error: 'Issue not found', code: 'NOT_FOUND' }, 404)
-  if (!canDeleteRecord(actor, String(existing.creator_id))) {
+  if (!canDeleteRecord(actor, String(existing.creator_id), String(existing.project_id))) {
     return c.json({ error: 'Not allowed to delete this issue', code: 'FORBIDDEN' }, 403)
   }
 
@@ -391,6 +408,9 @@ workRoutes.delete('/issues/:id', async (c) => {
 workRoutes.get('/ncrs', async (c) => {
   const user = c.get('auth')
   const projectId = c.req.query('projectId')
+  if (projectId && !canAccessProject(user, projectId)) {
+    return c.json({ error: 'Forbidden', code: 'FORBIDDEN' }, 403)
+  }
   const rows = projectId
     ? await c.env.DB.prepare(
         `SELECT * FROM ncrs WHERE project_id = ? AND deleted_at IS NULL ORDER BY created_at DESC`,
@@ -416,11 +436,11 @@ workRoutes.post('/ncrs', async (c) => {
   if (!canAccessProject(actor, d.projectId)) return c.json({ error: 'Forbidden' }, 403)
 
   const id = `ncr-${crypto.randomUUID().slice(0, 8)}`
-  const ncrCode = `NCR-${Math.floor(100 + Math.random() * 899)}`
+  const ncrCode = generateSafeCode('NCR')
 
   await c.env.DB.prepare(
-    `INSERT INTO ncrs (id, ncr_code, project_id, unit_id, stage_id, inspection_id, title, description, severity, location, root_cause, capa_action, status, rework_round, raised_by_id, assigned_to_id, fix_by)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 1, ?, ?, ?)`,
+    `INSERT INTO ncrs (id, ncr_code, project_id, unit_id, stage_id, inspection_id, linked_issue_id, title, description, severity, location, root_cause, capa_action, status, rework_round, raised_by_id, assigned_to_id, fix_by)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', 1, ?, ?, ?)`,
   )
     .bind(
       id,
@@ -429,6 +449,7 @@ workRoutes.post('/ncrs', async (c) => {
       d.unitId ?? null,
       d.stageId ?? null,
       d.inspectionId ?? null,
+      d.linkedIssueId ?? null,
       d.title.trim(),
       d.description.trim(),
       d.severity,
@@ -468,12 +489,22 @@ workRoutes.patch('/ncrs/:id', async (c) => {
   const d = parsed.data
 
   const nextStatus = d.status ?? String(existing.status)
+  if (nextStatus === 'closed' && existing.status !== 'closed' && !canVerifyQC(actor.role)) {
+    return c.json({ error: 'Only QC, Survey, PM, or Executive can verify and close an NCR.', code: 'FORBIDDEN' }, 403)
+  }
+
   let nextRound = Number(existing.rework_round || 1)
   if (nextStatus === 'in_rework' && existing.status === 'awaiting_qc') {
     nextRound += 1
   }
-  const verifiedBy = nextStatus === 'closed' ? actor.id : (existing.verified_by_id as string | null)
-  const closedAt = nextStatus === 'closed' ? new Date().toISOString() : (existing.closed_at as string | null)
+  const verifiedBy =
+    nextStatus === 'closed'
+      ? (existing.verified_by_id as string | null) || actor.id
+      : (existing.verified_by_id as string | null)
+  const closedAt =
+    nextStatus === 'closed'
+      ? (existing.closed_at as string | null) || new Date().toISOString()
+      : null
 
   await c.env.DB.prepare(
     `UPDATE ncrs
@@ -502,6 +533,35 @@ workRoutes.patch('/ncrs/:id', async (c) => {
     )
     .run()
 
+  // Sync back to linked inspection observation if present
+  if (existing.inspection_id && existing.observation_id) {
+    const ins = await c.env.DB.prepare(`SELECT observations_json FROM inspections WHERE id = ?`)
+      .bind(String(existing.inspection_id))
+      .first<{ observations_json: string }>()
+    if (ins) {
+      try {
+        const obsList = JSON.parse(ins.observations_json) as Array<Record<string, unknown>>
+        const nextObsStatus =
+          nextStatus === 'closed' ? 'closed' : nextStatus === 'awaiting_qc' ? 'fixed' : 'open'
+        const updated = obsList.map((o) =>
+          o.id === existing.observation_id
+            ? {
+                ...o,
+                status: nextObsStatus,
+                fixedNote: d.reworkNote ?? o.fixedNote,
+                closedAt: nextStatus === 'closed' ? closedAt : undefined,
+              }
+            : o,
+        )
+        await c.env.DB.prepare(`UPDATE inspections SET observations_json = ? WHERE id = ?`)
+          .bind(JSON.stringify(updated), String(existing.inspection_id))
+          .run()
+      } catch {
+        /* ignore malformed observations JSON */
+      }
+    }
+  }
+
   await writeAuditLog(c.env.DB, {
     actorId: actor.id,
     action: 'ncr.update',
@@ -523,7 +583,7 @@ workRoutes.delete('/ncrs/:id', async (c) => {
     .bind(id)
     .first<Record<string, unknown>>()
   if (!existing) return c.json({ error: 'NCR not found', code: 'NOT_FOUND' }, 404)
-  if (!canDeleteRecord(actor, String(existing.raised_by_id))) {
+  if (!canDeleteRecord(actor, String(existing.raised_by_id), String(existing.project_id))) {
     return c.json({ error: 'Not allowed to delete this NCR', code: 'FORBIDDEN' }, 403)
   }
 

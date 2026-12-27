@@ -3,8 +3,10 @@ import { createJSONStorage, persist } from 'zustand/middleware'
 import { seedVillaConversations, seedVillaMessages } from '@/data/villa-chats'
 import { immer } from 'zustand/middleware/immer'
 import { addDays, nowISO, rollForward, todayIST } from '@/data/clock'
+import { createEmptyDB } from '@/data/empty'
 import { createSeed } from '@/data/seed'
 import { PERSONA_USER } from '@/data/users'
+import { env } from '@/services/env'
 import type {
   Approval, ApprovalStatus, ApprovalType, AskTurn, Attachment, Conversation, DailyProgressReport, DB, Delivery,
   DeliveryStatus, DocumentCategory, Escalation, ID, Invoice, Issue, IssueStatus, MaterialPass, MaterialRequest,
@@ -17,6 +19,7 @@ import { MR_STAGE_LABEL } from '@/utils/work-items'
 import { statusFromPlan } from '@/utils/project'
 import { syncStorePO } from './stores'
 import { createOrbitStorage, storageStatus } from '@/platform/storage'
+import { syncMutation } from '@/services/backendSync'
 
 const STORAGE_KEY = 'orbit-prod-state-v1'
 
@@ -207,25 +210,29 @@ export interface DeliveryLogInput {
 
 const DEFAULT_SELECTION: Record<PersonaId, string> = {
   executive: 'all',
+  project_lead: 'all',
   project_manager: 'p-meadows',
   site_engineer: 'p-meadows',
   qc: 'p-meadows',
+  safety: 'p-meadows',
   stores: 'p-meadows',
 }
 
 interface OrbitState {
   db: DB
+  hydrated: boolean
   persona: PersonaId
   activeUserId: ID | null
   projectByPersona: Record<PersonaId, string>
   seedDate: string
 
+  setHydrated: (v: boolean) => void
   switchPersona: (p: PersonaId) => void
   setActiveUserId: (id: ID | null) => void
   setProject: (id: string) => void
   resetStore: () => void
 
-  createUser: (input: { name: string; phoneE164: string; title: string; role: RoleKey; department: string; orgId?: ID; unitsLabel?: string; projectIds: ID[]; isDemoAccount: boolean }) => User
+  createUser: (input: { name: string; phoneE164: string; title: string; role: RoleKey; department: string; orgId?: ID; unitsLabel?: string; projectIds: ID[]; towerIds?: ID[]; isDemoAccount: boolean }) => User
   updateUser: (id: ID, patch: Partial<User>) => void
   deleteUser: (id: ID) => void
   createOrg: (input: { type: OrgType; name: string; discipline: string; contactName: string; phone: string }) => Organisation
@@ -262,6 +269,7 @@ interface OrbitState {
 
   createMaterialPass: (input: Omit<MaterialPass, 'id' | 'passCode' | 'status' | 'requestedById' | 'createdAt'>) => MaterialPass
   updateMaterialPass: (id: ID, patch: Partial<MaterialPass>) => void
+  voidMaterialPass: (id: ID, voidReason?: string) => void
   deleteMaterialPass: (id: ID, voidReason?: string) => void
 
   createInvoice: (input: Omit<Invoice, 'id' | 'invoiceCode' | 'subtotalInr' | 'netPayableInr' | 'submittedById' | 'createdAt'>) => Invoice
@@ -274,6 +282,7 @@ interface OrbitState {
 
   editMessage: (id: ID, body: string) => void
   deleteMessage: (id: ID) => void
+  reconcileMessageId: (localId: ID, serverId: ID) => void
   deleteDPR: (id: ID) => void
 
   createMR: (input: MRInput) => MaterialRequest
@@ -317,18 +326,21 @@ export const useOrbit = create<OrbitState>()(
       const me = () => get().activeUserId || PERSONA_USER[get().persona]
 
       return {
-        db: createSeed(),
+        db: env.dataMode === 'api' ? createEmptyDB() : createSeed(),
+        hydrated: env.dataMode !== 'api',
         persona: 'executive',
         activeUserId: null,
         projectByPersona: { ...DEFAULT_SELECTION },
         seedDate: todayIST(),
 
+        setHydrated: (v) => set((s) => { s.hydrated = v }),
         switchPersona: (p) => set((s) => { s.persona = p; s.activeUserId = PERSONA_USER[p] }),
         setActiveUserId: (id) => set((s) => { s.activeUserId = id }),
         setProject: (id) => set((s) => { s.projectByPersona[s.persona] = id }),
         resetStore: () =>
           set((s) => {
-            s.db = createSeed()
+            s.db = env.dataMode === 'api' ? createEmptyDB() : createSeed()
+            s.hydrated = env.dataMode !== 'api'
             s.projectByPersona = { ...DEFAULT_SELECTION }
             s.seedDate = todayIST()
           }),
@@ -348,6 +360,7 @@ export const useOrbit = create<OrbitState>()(
               department: input.department.trim(),
               orgId: input.orgId,
               projectIds: input.projectIds,
+              towerIds: input.towerIds,
               phone: input.phoneE164,
               phoneE164: input.phoneE164,
               unitsLabel: input.unitsLabel,
@@ -358,24 +371,31 @@ export const useOrbit = create<OrbitState>()(
             log(s.db, undefined, input.projectIds[0], actor, `onboarded ${user.name} (${user.phoneE164})`)
             created = user
           })
+          void syncMutation('POST', '/v1/admin/users', { ...input, id: created.id }, 'user.create', { ...input, id: created.id })
           return created
         },
 
-        updateUser: (id, patch) => set((s) => {
-          const u = s.db.users.find((x) => x.id === id)
-          if (!u) return
-          Object.assign(u, patch)
-          if (patch.phoneE164) u.phone = patch.phoneE164
-          if (patch.name) {
-            const parts = patch.name.trim().split(/\s+/).filter(Boolean)
-            u.initials = parts.length >= 2 ? `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase() : patch.name.slice(0, 2).toUpperCase()
-          }
-        }),
+        updateUser: (id, patch) => {
+          set((s) => {
+            const u = s.db.users.find((x) => x.id === id)
+            if (!u) return
+            Object.assign(u, patch)
+            if (patch.phoneE164) u.phone = patch.phoneE164
+            if (patch.name) {
+              const parts = patch.name.trim().split(/\s+/).filter(Boolean)
+              u.initials = parts.length >= 2 ? `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase() : patch.name.slice(0, 2).toUpperCase()
+            }
+          })
+          void syncMutation('PATCH', `/v1/admin/users/${encodeURIComponent(id)}`, patch as Record<string, unknown>, 'user.update', { id, ...patch })
+        },
 
-        deleteUser: (id) => set((s) => {
-          const u = s.db.users.find((x) => x.id === id)
-          if (u) u.isActive = false
-        }),
+        deleteUser: (id) => {
+          set((s) => {
+            const u = s.db.users.find((x) => x.id === id)
+            if (u) u.isActive = false
+          })
+          void syncMutation('DELETE', `/v1/admin/users/${encodeURIComponent(id)}`, undefined, 'user.delete', { id })
+        },
 
         createOrg: (input) => {
           let created!: Organisation
@@ -384,17 +404,24 @@ export const useOrbit = create<OrbitState>()(
             s.db.orgs.unshift(org)
             created = org
           })
+          void syncMutation('POST', '/v1/admin/orgs', { ...input, id: created.id }, 'org.create', { ...input, id: created.id })
           return created
         },
 
-        updateOrg: (id, patch) => set((s) => {
-          const o = s.db.orgs.find((x) => x.id === id)
-          if (o) Object.assign(o, patch)
-        }),
+        updateOrg: (id, patch) => {
+          set((s) => {
+            const o = s.db.orgs.find((x) => x.id === id)
+            if (o) Object.assign(o, patch)
+          })
+          void syncMutation('PATCH', `/v1/admin/orgs/${encodeURIComponent(id)}`, patch as Record<string, unknown>, 'org.update', { id, ...patch })
+        },
 
-        deleteOrg: (id) => set((s) => {
-          s.db.orgs = s.db.orgs.filter((x) => x.id !== id)
-        }),
+        deleteOrg: (id) => {
+          set((s) => {
+            s.db.orgs = s.db.orgs.filter((x) => x.id !== id)
+          })
+          void syncMutation('DELETE', `/v1/admin/orgs/${encodeURIComponent(id)}`, undefined, 'org.delete', { id })
+        },
 
         createTask: (input) => {
           const actor = me()
@@ -411,6 +438,7 @@ export const useOrbit = create<OrbitState>()(
             if (input.source) postSystem(db, input.source, actor, `made ${task.code}${input.source.messageId ? ' from this message' : ' in this chat'}`, { kind: 'task', id: task.id })
             created = task
           })
+          void syncMutation('POST', '/v1/work/tasks', { ...input, id: created.id, code: created.code }, 'task.create', { ...input, id: created.id, code: created.code })
           return created
         },
 
@@ -468,6 +496,7 @@ export const useOrbit = create<OrbitState>()(
               log(db, ref, t.projectId, actor, 'updated the task description')
             }
           })
+          void syncMutation('PATCH', `/v1/work/tasks/${encodeURIComponent(id)}`, patch as Record<string, unknown>, 'task.update', { id, ...patch })
         },
 
         deleteTask: (id) => {
@@ -478,6 +507,7 @@ export const useOrbit = create<OrbitState>()(
             s.db.tasks = s.db.tasks.filter((x) => x.id !== id)
             log(s.db, undefined, t.projectId, actor, `deleted task ${t.code}`)
           })
+          void syncMutation('DELETE', `/v1/work/tasks/${encodeURIComponent(id)}`, undefined, 'task.delete', { id })
         },
 
         completeTask: (id) => get().updateTask(id, { status: 'done' }),
@@ -496,6 +526,7 @@ export const useOrbit = create<OrbitState>()(
             if (ref.kind === 'material_request') { const m = db.materialRequests.find((x) => x.id === ref.id); if (m) { owners.add(m.createdById); owners.add(m.procurementId) } }
             owners.forEach((u) => notify(db, actor, u, 'comment', `New comment from ${userName(db, actor)}`, body.slice(0, 80), ref, projectId))
           })
+          void syncMutation('POST', '/v1/build/comments', { refKind: ref.kind, refId: ref.id, projectId, body }, 'comment.create', { refKind: ref.kind, refId: ref.id, projectId, body })
         },
 
         addDocument: (input) => {
@@ -531,6 +562,7 @@ export const useOrbit = create<OrbitState>()(
             if (input.source) postSystem(db, input.source, actor, `made ${issue.code}${input.source.messageId ? ' from this message' : ' in this chat'}`, ref)
             created = issue
           })
+          void syncMutation('POST', '/v1/work/issues', { ...input, id: created.id, code: created.code }, 'issue.create', { ...input, id: created.id, code: created.code })
           return created
         },
 
@@ -559,6 +591,7 @@ export const useOrbit = create<OrbitState>()(
             }
             if (i.workPackageId) refreshPackage(db, i.workPackageId)
           })
+          void syncMutation('PATCH', `/v1/work/issues/${encodeURIComponent(id)}`, { status }, 'issue.update', { id, status })
         },
 
         reassignIssue: (id, ownerId) => {
@@ -572,6 +605,7 @@ export const useOrbit = create<OrbitState>()(
             log(db, ref, i.projectId, actor, `gave this to ${userName(db, ownerId)}`)
             notify(db, actor, ownerId, 'assignment', 'Problem given to you', i.title, ref, i.projectId)
           })
+          void syncMutation('PATCH', `/v1/work/issues/${encodeURIComponent(id)}`, { ownerId }, 'issue.update', { id, ownerId })
         },
 
         setIssueDue: (id, due) => {
@@ -582,6 +616,7 @@ export const useOrbit = create<OrbitState>()(
             i.due = due
             log(s.db, { kind: 'issue', id }, i.projectId, actor, `changed the due date to ${fmtDate(due)}`)
           })
+          void syncMutation('PATCH', `/v1/work/issues/${encodeURIComponent(id)}`, { due }, 'issue.update', { id, due })
         },
 
         escalateIssue: (id, note) => {
@@ -617,6 +652,7 @@ export const useOrbit = create<OrbitState>()(
             if (input.source) postSystem(db, input.source, actor, `made ${rfi.code}${input.source.messageId ? ' from this message' : ' in this chat'}`, ref)
             created = rfi
           })
+          void syncMutation('POST', '/v1/build/rfis', { ...input, id: created.id, code: created.code }, 'rfi.create', { ...input, id: created.id, code: created.code })
           return created
         },
 
@@ -634,6 +670,7 @@ export const useOrbit = create<OrbitState>()(
             notify(db, actor, r.raisedById, 'rfi', 'Question answered', `${r.code} ${r.subject}`, ref, r.projectId)
             releaseBlocked(db, ref, actor, `${r.code} was answered`)
           })
+          void syncMutation('PATCH', `/v1/build/rfis/${encodeURIComponent(id)}`, { status: 'answered', responseBody: body }, 'rfi.update', { id, status: 'answered', responseBody: body })
         },
 
         closeRFI: (id) => {
@@ -645,6 +682,7 @@ export const useOrbit = create<OrbitState>()(
             log(s.db, { kind: 'rfi', id }, r.projectId, actor, `closed ${r.code}`)
             releaseBlocked(s.db, { kind: 'rfi', id }, actor, `${r.code} was closed`)
           })
+          void syncMutation('PATCH', `/v1/build/rfis/${encodeURIComponent(id)}`, { status: 'closed' }, 'rfi.update', { id, status: 'closed' })
         },
 
         escalateRFI: (id, note, toId) => {
@@ -1153,16 +1191,20 @@ export const useOrbit = create<OrbitState>()(
           return get().db.conversations.find((c) => c.id === id)!
         },
 
-        markNotificationRead: (id) => set((s) => {
-          const n = s.db.notifications.find((x) => x.id === id)
-          if (n) n.read = true
-        }),
+        markNotificationRead: (id) => {
+          set((s) => {
+            const n = s.db.notifications.find((x) => x.id === id)
+            if (n) n.read = true
+          })
+          void syncMutation('PATCH', `/v1/notifications/${encodeURIComponent(id)}/read`, {}, 'notification.read', { id })
+        },
 
         markAllNotificationsRead: () => {
           const actor = me()
           set((s) => {
             s.db.notifications.forEach((n) => { if (n.userId === actor) n.read = true })
           })
+          void syncMutation('POST', '/v1/notifications/read-all', {}, 'notification.read_all', {})
         },
 
         addAskTurn: (turn) => set((s) => { s.db.ask[s.persona].push(turn) }),
@@ -1190,6 +1232,7 @@ export const useOrbit = create<OrbitState>()(
             Object.assign(i, patch)
             log(s.db, { kind: 'issue', id }, i.projectId, actor, `updated details on ${i.code}`)
           })
+          void syncMutation('PATCH', `/v1/work/issues/${encodeURIComponent(id)}`, patch as Record<string, unknown>, 'issue.update', { id, ...patch })
         },
 
         deleteIssue: (id) => {
@@ -1200,6 +1243,7 @@ export const useOrbit = create<OrbitState>()(
             s.db.issues = s.db.issues.filter((x) => x.id !== id)
             log(s.db, undefined, i.projectId, actor, `deleted issue ${i.code}`)
           })
+          void syncMutation('DELETE', `/v1/work/issues/${encodeURIComponent(id)}`, undefined, 'issue.delete', { id })
         },
 
         editRFI: (id, patch) => {
@@ -1210,6 +1254,7 @@ export const useOrbit = create<OrbitState>()(
             Object.assign(r, patch)
             log(s.db, { kind: 'rfi', id }, r.projectId, actor, `edited ${r.code}`)
           })
+          void syncMutation('PATCH', `/v1/build/rfis/${encodeURIComponent(id)}`, patch as Record<string, unknown>, 'rfi.update', { id, ...patch })
         },
 
         deleteRFI: (id) => {
@@ -1220,6 +1265,7 @@ export const useOrbit = create<OrbitState>()(
             s.db.rfis = s.db.rfis.filter((x) => x.id !== id)
             log(s.db, undefined, r.projectId, actor, `deleted question ${r.code}`)
           })
+          void syncMutation('DELETE', `/v1/build/rfis/${encodeURIComponent(id)}`, undefined, 'rfi.delete', { id })
         },
 
         createNCR: (input) => {
@@ -1242,6 +1288,7 @@ export const useOrbit = create<OrbitState>()(
             notify(db, actor, ncr.assignedToId, 'assignment', `NCR ${ncr.ncrCode} assigned`, ncr.title, { kind: 'ncr', id: ncr.id }, ncr.projectId)
             created = ncr
           })
+          void syncMutation('POST', '/v1/work/ncrs', { ...input, id: created.id, ncrCode: created.ncrCode }, 'ncr.create', { ...input, id: created.id, ncrCode: created.ncrCode })
           return created
         },
 
@@ -1259,8 +1306,29 @@ export const useOrbit = create<OrbitState>()(
               ncr.verifiedById = actor
               ncr.closedAt = nowISO()
             }
+            // Bidirectional sync with linked inspection observation
+            if (ncr.inspectionId) {
+              const insp = db.inspections.find((x) => x.id === ncr.inspectionId)
+              if (insp) {
+                const obs = insp.observations.find((o) => o.id === ncr.id || o.ncrCode === ncr.ncrCode || o.text === ncr.title)
+                if (obs) {
+                  if (patch.status === 'closed') {
+                    obs.status = 'closed'
+                    obs.closedAt = nowISO()
+                  } else if (patch.status === 'awaiting_qc') {
+                    obs.status = 'fixed'
+                    obs.fixedNote = patch.reworkNote ?? obs.fixedNote
+                    obs.fixedAt = nowISO()
+                  } else if (patch.status === 'in_rework') {
+                    obs.status = 'open'
+                    obs.fixedNote = patch.verificationNote ?? obs.fixedNote
+                  }
+                }
+              }
+            }
             log(db, { kind: 'ncr', id }, ncr.projectId, actor, `updated ${ncr.ncrCode} (${ncr.status})`)
           })
+          void syncMutation('PATCH', `/v1/work/ncrs/${encodeURIComponent(id)}`, patch as Record<string, unknown>, 'ncr.update', { id, ...patch })
         },
 
         deleteNCR: (id) => {
@@ -1271,6 +1339,7 @@ export const useOrbit = create<OrbitState>()(
             s.db.ncrs = (s.db.ncrs ?? []).filter((x) => x.id !== id)
             log(s.db, undefined, ncr.projectId, actor, `deleted ${ncr.ncrCode}`)
           })
+          void syncMutation('DELETE', `/v1/work/ncrs/${encodeURIComponent(id)}`, undefined, 'ncr.delete', { id })
         },
 
         createMaterialPass: (input) => {
@@ -1297,6 +1366,7 @@ export const useOrbit = create<OrbitState>()(
             notify(db, actor, pmOf(db, pass.projectId), 'material', `Material pass ${pass.passCode}`, pass.title, { kind: 'material_pass', id: pass.id }, pass.projectId)
             created = pass
           })
+          void syncMutation('POST', '/v1/passes', { ...input, id: created.id, passCode: created.passCode }, 'pass.create', { ...input, id: created.id, passCode: created.passCode })
           return created
         },
 
@@ -1332,6 +1402,19 @@ export const useOrbit = create<OrbitState>()(
             if (patch.status === 'gate_verified') pass.gateVerifiedAt = nowISO()
             log(db, { kind: 'material_pass', id }, pass.projectId, actor, `updated ${pass.passCode} (${pass.status})`)
           })
+          void syncMutation('PATCH', `/v1/passes/${encodeURIComponent(id)}`, patch as Record<string, unknown>, 'pass.update', { id, ...patch })
+        },
+
+        voidMaterialPass: (id, voidReason) => {
+          const actor = me()
+          set((s) => {
+            const pass = s.db.materialPasses?.find((x) => x.id === id)
+            if (!pass) return
+            pass.status = 'void'
+            pass.voidReason = voidReason || 'Voided'
+            log(s.db, { kind: 'material_pass', id }, pass.projectId, actor, `voided ${pass.passCode}${voidReason ? `: ${voidReason}` : ''}`)
+          })
+          void syncMutation('PATCH', `/v1/passes/${encodeURIComponent(id)}`, { status: 'void', voidReason: voidReason || 'Voided' }, 'pass.update', { id, status: 'void', voidReason })
         },
 
         deleteMaterialPass: (id, voidReason) => {
@@ -1342,6 +1425,7 @@ export const useOrbit = create<OrbitState>()(
             s.db.materialPasses = (s.db.materialPasses ?? []).filter((x) => x.id !== id)
             log(s.db, undefined, pass.projectId, actor, `deleted ${pass.passCode}${voidReason ? `: ${voidReason}` : ''}`)
           })
+          void syncMutation('DELETE', `/v1/passes/${encodeURIComponent(id)}`, undefined, 'pass.delete', { id, voidReason })
         },
 
         createInvoice: (input) => {
@@ -1365,6 +1449,7 @@ export const useOrbit = create<OrbitState>()(
             log(db, { kind: 'invoice', id: inv.id }, inv.projectId, actor, `created ${inv.invoiceCode} (${inv.invoiceNumber})`)
             created = inv
           })
+          void syncMutation('POST', '/v1/invoices', { ...input, id: created.id, invoiceCode: created.invoiceCode }, 'invoice.create', { ...input, id: created.id, invoiceCode: created.invoiceCode })
           return created
         },
 
@@ -1382,6 +1467,7 @@ export const useOrbit = create<OrbitState>()(
             if (patch.status === 'paid') inv.paidAt = nowISO()
             log(db, { kind: 'invoice', id }, inv.projectId, actor, `updated ${inv.invoiceCode} (${inv.status})`)
           })
+          void syncMutation('PATCH', `/v1/invoices/${encodeURIComponent(id)}`, patch as Record<string, unknown>, 'invoice.update', { id, ...patch })
         },
 
         deleteInvoice: (id) => {
@@ -1392,6 +1478,7 @@ export const useOrbit = create<OrbitState>()(
             s.db.invoices = (s.db.invoices ?? []).filter((x) => x.id !== id)
             log(s.db, undefined, inv.projectId, actor, `deleted invoice ${inv.invoiceCode}`)
           })
+          void syncMutation('DELETE', `/v1/invoices/${encodeURIComponent(id)}`, undefined, 'invoice.delete', { id })
         },
 
         addMediaAttachment: (input) => {
@@ -1411,47 +1498,65 @@ export const useOrbit = create<OrbitState>()(
           return created
         },
 
-        updateMediaAttachment: (id, patch) => set((s) => {
-          const att = s.db.mediaAttachments?.find((x) => x.id === id)
-          if (att) Object.assign(att, patch)
-        }),
+        updateMediaAttachment: (id, patch) => {
+          set((s) => {
+            const att = s.db.mediaAttachments?.find((x) => x.id === id)
+            if (att) Object.assign(att, patch)
+          })
+          void syncMutation('PATCH', `/v1/media/${encodeURIComponent(id)}`, patch as Record<string, unknown>, 'media.update', { id, ...patch })
+        },
 
-        deleteMediaAttachment: (id) => set((s) => {
-          s.db.mediaAttachments = (s.db.mediaAttachments ?? []).filter((x) => x.id !== id)
-        }),
+        deleteMediaAttachment: (id) => {
+          set((s) => {
+            s.db.mediaAttachments = (s.db.mediaAttachments ?? []).filter((x) => x.id !== id)
+          })
+          void syncMutation('DELETE', `/v1/media/${encodeURIComponent(id)}`, undefined, 'media.delete', { id })
+        },
 
         editMessage: (id, body) => set((s) => {
           const msg = s.db.messages.find((x) => x.id === id)
-          if (msg) msg.body = body.trim()
+          if (msg) {
+            msg.body = body.trim()
+            msg.editedAt = nowISO()
+          }
         }),
 
         deleteMessage: (id) => set((s) => {
           s.db.messages = s.db.messages.filter((x) => x.id !== id)
         }),
 
-        deleteDPR: (id) => set((s) => {
-          s.db.dprs = s.db.dprs.filter((x) => x.id !== id)
+        reconcileMessageId: (localId, serverId) => set((s) => {
+          if (!serverId || localId === serverId) return
+          const msg = s.db.messages.find((x) => x.id === localId)
+          if (msg) msg.id = serverId
         }),
+
+        deleteDPR: (id) => {
+          set((s) => {
+            s.db.dprs = s.db.dprs.filter((x) => x.id !== id)
+          })
+          void syncMutation('DELETE', `/v1/build/dprs/${encodeURIComponent(id)}`, undefined, 'dpr.delete', { id })
+        },
       }
     }),
     {
       name: STORAGE_KEY,
-      // Bumped whenever the seed changes shape, so stale demo state is discarded
-      version: 15,
-      migrate: (persisted, version) => (version < 15 ? (undefined as unknown as OrbitState) : (persisted as OrbitState)),
+      // Bumped whenever the schema changes shape, so stale cached state is discarded
+      version: 17,
+      migrate: (persisted, version) => (version < 17 ? (undefined as unknown as OrbitState) : (persisted as OrbitState)),
       storage: safeStorage,
       partialize: (s) => ({ db: s.db, persona: s.persona, activeUserId: s.activeUserId, projectByPersona: s.projectByPersona, seedDate: s.seedDate }) as OrbitState,
       merge: (persisted, current) => {
         const p = persisted as Partial<OrbitState> | undefined
         if (!p?.db) return current
-        // Keep the demo's "today" true: shift stored dates to the day it is opened
         const today = todayIST()
-        const shift = p.seedDate ? daysBetween(p.seedDate, today) : 0
+        const shift = env.dataMode !== 'api' && p.seedDate ? daysBetween(p.seedDate, today) : 0
         const db = shift > 0 ? rollForward(p.db, shift) : p.db
         return {
           ...current,
           ...p,
-          db: withVillaChats(db),
+          projectByPersona: { ...DEFAULT_SELECTION, ...(p.projectByPersona ?? {}) },
+          db: env.dataMode === 'api' ? db : withVillaChats(db),
           seedDate: today,
         }
       },
@@ -1486,11 +1591,21 @@ function openDeliveries(db: DB, po: PurchaseOrder, actor: ID) {
   log(db, { kind: 'delivery', id: d.id }, po.projectId, actor, `started ${d.code} for ${po.code}, coming ${fmtDate(d.expected)}`)
 }
 
+const FALLBACK_USER: User = {
+  id: 'u-loading',
+  name: 'Loading…',
+  initials: 'OR',
+  title: 'Orbit Member',
+  role: 'site_engineer',
+  department: 'Operations',
+  projectIds: [],
+}
+
 export function useCurrentUser(): User {
   const persona = useOrbit((s) => s.persona)
   const activeUserId = useOrbit((s) => s.activeUserId)
   const users = useOrbit((s) => s.db.users)
-  return (activeUserId ? users.find((u) => u.id === activeUserId) : undefined) ?? users.find((u) => u.id === PERSONA_USER[persona]) ?? users[0]!
+  return (activeUserId ? users.find((u) => u.id === activeUserId) : undefined) ?? users.find((u) => u.id === PERSONA_USER[persona]) ?? users[0] ?? FALLBACK_USER
 }
 
 export type { ApprovalType, RecordKind }

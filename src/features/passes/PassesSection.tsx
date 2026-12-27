@@ -39,6 +39,7 @@ export function PassesSection({ projectId, scope }: { projectId: ID; scope: Scop
   const users = useOrbit((s) => s.db.users)
   const createPass = useOrbit((s) => s.createMaterialPass)
   const updatePass = useOrbit((s) => s.updateMaterialPass)
+  const voidPass = useOrbit((s) => s.voidMaterialPass)
   const deletePass = useOrbit((s) => s.deleteMaterialPass)
 
   const [filter, setFilter] = useState<'all' | 'need_pass' | 'gate' | 'issued'>('all')
@@ -67,7 +68,12 @@ export function PassesSection({ projectId, scope }: { projectId: ID; scope: Scop
     })
   }, [projectPasses, filter])
 
-  const canApprove = ['executive', 'project_manager', 'stores', 'procurement'].includes(scope.user.role)
+  const canApprove = ['executive', 'project_lead', 'project_manager', 'stores', 'procurement'].includes(scope.user.role)
+  const canEditPass = (pass: MaterialPass) => {
+    const locked = pass.status === 'issued' || pass.status === 'gate_verified' || pass.status === 'completed'
+    if (locked) return ['executive', 'project_lead', 'project_manager', 'stores'].includes(scope.user.role)
+    return canApprove || pass.requestedById === scope.user.id
+  }
 
   function printPass(pass: MaterialPass) {
     const unit = projectUnits.find((u) => u.id === pass.unitId)?.name ?? 'Site-wide'
@@ -79,7 +85,7 @@ export function PassesSection({ projectId, scope }: { projectId: ID; scope: Scop
       )
       .join('')
     const html = `<!doctype html><html><head><meta charset="utf-8"><title>${pass.passCode}</title><style>body{font-family:Inter,Arial,sans-serif;padding:24px;color:#1b1a18}table{width:100%;border-collapse:collapse;margin-top:16px}th,td{border:1px solid #d6d2ca;padding:8px;text-align:left;font-size:13px}th{background:#f0eeea}</style></head><body><h1>Orbit · ${PASS_TYPE_LABEL[pass.passType]} (${pass.passCode})</h1><p><strong>${pass.title}</strong></p><p>${pass.description}</p><p>Location / Unit: ${unit} · Requested by: ${reqBy} · Needed by: ${fmtDate(pass.neededBy)}</p><p>Receiver: ${pass.takenByName || '—'} ${pass.takenByPhone ? `(${pass.takenByPhone})` : ''} · Vehicle: ${pass.vehicleNumber || '—'}</p><table><thead><tr><th>#</th><th>Material</th><th>Requested</th><th>Issued</th></tr></thead><tbody>${rows}</tbody></table><p style="margin-top:20px">Gate Note: ${pass.securityGateNote || '—'}</p></body></html>`
-    void printOrShareHtml(`${pass.passCode}.html`, html, `${pass.passCode} — ${pass.title}`)
+    void printOrShareHtml(`${pass.passCode}.html`, `${pass.passCode} — ${pass.title}`, html)
   }
 
   return (
@@ -195,18 +201,22 @@ export function PassesSection({ projectId, scope }: { projectId: ID; scope: Scop
                   <IconButton label="Print pass" onClick={() => printPass(pass)}>
                     <Printer size={15} />
                   </IconButton>
-                  <IconButton label="Edit pass" onClick={() => setEditing(pass)}>
-                    <Pencil size={15} />
-                  </IconButton>
-                  <IconButton
-                    label="Delete pass"
-                    onClick={() => {
-                      setDeleting(pass)
-                      setVoidReason('')
-                    }}
-                  >
-                    <Trash2 size={15} className="text-bad" />
-                  </IconButton>
+                  {canEditPass(pass) && (
+                    <>
+                      <IconButton label="Edit pass" onClick={() => setEditing(pass)}>
+                        <Pencil size={15} />
+                      </IconButton>
+                      <IconButton
+                        label="Void or delete pass"
+                        onClick={() => {
+                          setDeleting(pass)
+                          setVoidReason('')
+                        }}
+                      >
+                        <Trash2 size={15} className="text-bad" />
+                      </IconButton>
+                    </>
+                  )}
                 </div>
               </div>
             )
@@ -244,16 +254,32 @@ export function PassesSection({ projectId, scope }: { projectId: ID; scope: Scop
               <Button icon={<Printer size={14} />} onClick={() => printPass(detail)}>
                 Print / Share PDF
               </Button>
-              <Button
-                icon={<Pencil size={14} />}
-                onClick={() => {
-                  const target = detail
-                  setDetail(null)
-                  setEditing(target)
-                }}
-              >
-                Edit pass
-              </Button>
+              {canEditPass(detail) && (
+                <>
+                  <Button
+                    icon={<Pencil size={14} />}
+                    onClick={() => {
+                      const target = detail
+                      setDetail(null)
+                      setEditing(target)
+                    }}
+                  >
+                    Edit pass
+                  </Button>
+                  <Button
+                    variant="danger"
+                    icon={<Trash2 size={14} />}
+                    onClick={() => {
+                      const target = detail
+                      setDetail(null)
+                      setDeleting(target)
+                      setVoidReason('')
+                    }}
+                  >
+                    Void / Delete
+                  </Button>
+                </>
+              )}
             </>
           }
         >
@@ -303,11 +329,22 @@ export function PassesSection({ projectId, scope }: { projectId: ID; scope: Scop
 
       {deleting && (
         <Sheet
-          title={`Delete / void ${deleting.passCode}?`}
+          title={`Void or delete ${deleting.passCode}?`}
           onClose={() => setDeleting(null)}
           footer={
             <>
               <Button onClick={() => setDeleting(null)}>Cancel</Button>
+              {deleting.status !== 'void' && (
+                <Button
+                  onClick={() => {
+                    voidPass(deleting.id, voidReason.trim() || 'Voided from project passes')
+                    toast(`Marked ${deleting.passCode} as void`)
+                    setDeleting(null)
+                  }}
+                >
+                  Mark Void (keep record)
+                </Button>
+              )}
               <Button
                 variant="danger"
                 onClick={() => {
@@ -316,22 +353,22 @@ export function PassesSection({ projectId, scope }: { projectId: ID; scope: Scop
                   setDeleting(null)
                 }}
               >
-                Delete pass
+                Delete permanently
               </Button>
             </>
           }
         >
           <div className="space-y-3">
             <p className="text-body text-ink-2">
-              This removes <strong>{deleting.title}</strong> and records the deletion in the audit trail.
+              You can mark <strong>{deleting.title}</strong> as <strong>Void</strong> to keep the audit trail, or permanently delete it.
             </p>
             <label className="block">
-              <span className="text-label font-medium text-ink">Reason for deleting / voiding</span>
+              <span className="text-label font-medium text-ink">Reason for voiding / deleting</span>
               <input
                 value={voidReason}
                 onChange={(e) => setVoidReason(e.target.value)}
                 placeholder="e.g. Duplicate pass or quantity merged into new indent"
-                className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body"
+                className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body max-md:h-12"
               />
             </label>
           </div>
@@ -518,13 +555,23 @@ function PassFormSheet({
               + Add item
             </Button>
           </div>
+          <datalist id="pass-boq-items">
+            {boq.map((b) => (
+              <option key={b.id} value={b.name} />
+            ))}
+          </datalist>
           {items.map((it, idx) => (
             <div key={idx} className="grid grid-cols-12 gap-2">
               <input
+                list="pass-boq-items"
                 value={it.name}
-                onChange={(e) => updateItem(idx, { name: e.target.value })}
-                placeholder="Material name"
-                className="col-span-6 h-9 rounded-control border border-line-strong bg-surface px-2.5 text-label"
+                onChange={(e) => {
+                  const val = e.target.value
+                  const match = boq.find((b) => b.name.toLowerCase() === val.trim().toLowerCase())
+                  updateItem(idx, match ? { name: val, unit: match.unit } : { name: val })
+                }}
+                placeholder="Material name (type or pick BOQ)"
+                className="col-span-6 h-10 rounded-control border border-line-strong bg-surface px-2.5 text-label max-md:h-12"
               />
               <input
                 type="number"
@@ -532,13 +579,13 @@ function PassFormSheet({
                 step="any"
                 value={it.qty}
                 onChange={(e) => updateItem(idx, { qty: Number(e.target.value) || 0 })}
-                className="col-span-2 h-9 rounded-control border border-line-strong bg-surface px-2 font-code text-label"
+                className="col-span-2 h-10 rounded-control border border-line-strong bg-surface px-2 font-code text-label max-md:h-12"
               />
               <input
                 value={it.unit}
                 onChange={(e) => updateItem(idx, { unit: e.target.value })}
                 placeholder="Unit"
-                className="col-span-3 h-9 rounded-control border border-line-strong bg-surface px-2 text-label"
+                className="col-span-3 h-10 rounded-control border border-line-strong bg-surface px-2 text-label max-md:h-12"
               />
               <button
                 type="button"

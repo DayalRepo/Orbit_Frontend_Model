@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { ChartNoAxesCombined, FolderKanban, House, LayoutDashboard, ListChecks, MessageSquare, type LucideIcon } from 'lucide-react'
+import { ChartNoAxesCombined, FileBadge2, FolderKanban, HardHat, House, LayoutDashboard, ListChecks, MessageSquare, ShieldAlert, Warehouse, type LucideIcon } from 'lucide-react'
 import { projectSections, type SectionKey } from '@/features/projects/sections'
 import { isSiteBound, worksOnOneProject } from '@/utils/permissions'
 import { useScope } from '@/utils/scope'
@@ -82,6 +82,34 @@ export function useRoleNav(): {
       strong: (s.value === 'quality' || s.value === 'stores' || s.value === 'labour') && !!s.count && isSiteBound(user),
     }))
 
+    if (user.role === 'safety') {
+      const safetyProjectId = selected?.id ?? allowed.projects[0]?.id ?? user.projectIds[0] ?? 'p-meadows'
+      const openSafety = (scope.db.safetyInspections ?? []).filter(
+        (s) => s.projectId === safetyProjectId && (s.status === 'open' || s.status === 'action_required'),
+      ).length
+      const openNcrs = (scope.db.ncrs ?? []).filter(
+        (n) => n.projectId === safetyProjectId && n.status !== 'closed' && n.status !== 'void',
+      ).length
+      const safetyNav: NavItem = { to: `/projects/${safetyProjectId}/safety`, label: 'Safety', icon: HardHat, key: 'S', count: openSafety || undefined, strong: openSafety > 0 }
+      const ncrNav: NavItem = { to: `/projects/${safetyProjectId}/ncrs`, label: 'NCRs', icon: ShieldAlert, key: 'N', count: openNcrs || undefined }
+      const all = [home, safetyNav, ncrNav, work, chat]
+      return { items: all, phone: all, site, sections: [], siteBound: false }
+    }
+
+    if (user.role === 'stores') {
+      const storeProjectId = site?.id ?? allowed.projects[0]?.id ?? user.projectIds[0] ?? 'p-meadows'
+      const openReqs = scope.db.storeRequests.filter(
+        (r) => r.projectId === storeProjectId && (r.status === 'open' || r.status === 'part_issued'),
+      ).length
+      const openPasses = (scope.db.materialPasses ?? []).filter(
+        (p) => p.projectId === storeProjectId && p.status !== 'completed' && p.status !== 'void',
+      ).length
+      const storeNav: NavItem = { to: `/projects/${storeProjectId}/stores`, label: 'Store', icon: Warehouse, key: 'S', count: openReqs || undefined, strong: openReqs > 0 }
+      const passesNav: NavItem = { to: `/projects/${storeProjectId}/passes`, label: 'Passes', icon: FileBadge2, key: 'M', count: openPasses || undefined }
+      const all = [home, storeNav, passesNav, chat]
+      return { items: all, phone: all, site, sections: [], siteBound: true }
+    }
+
     if (isSiteBound(user)) {
       const items = sectionItems
       const all = [home, ...items, chat]
@@ -100,6 +128,9 @@ export function useRoleNav(): {
     if (user.role === 'executive') {
       const insights: NavItem = { to: '/insights', label: 'Insights', icon: ChartNoAxesCombined, key: 'I' }
       return { items: [home, work, insights, chat], phone: [home, work, insights, projects, chat], sections: [], siteBound: false }
+    }
+    if (user.role === 'project_lead') {
+      return { items: [home, work, projects, chat], phone: [home, work, projects, chat], sections: [], siteBound: false }
     }
     return { items: [home, work, chat], phone: [home, work, projects, chat], sections: [], siteBound: false }
   }, [scope, badges])

@@ -302,7 +302,17 @@ function seedUses(notes: IssueNote[], boq: BOQItem[], units: Unit[], stages: Sta
   materialReturns.sort((a, b) => b.at.localeCompare(a.at))
   // The latest two are still on their way: the store has something to check in
   materialReturns.slice(0, 2).forEach((r, i) => {
-    Object.assign(r, { status: 'pending', at: H(6 + i * 14), receivedQty: undefined, receivedById: undefined, receivedAt: undefined })
+    Object.assign(r, {
+      status: 'pending',
+      at: H(6 + i * 14),
+      receivedQty: undefined,
+      receivedById: undefined,
+      receivedAt: undefined,
+      reason:
+        i === 0
+          ? 'Excess material left after slab pour completion — returning unused stock to site warehouse'
+          : 'Surplus bags from completed plastering task — dry and sealed for store check-in',
+    })
     const u = materialUses.find((x) => x.returnId === r.id)
     if (u) u.at = r.at
   })

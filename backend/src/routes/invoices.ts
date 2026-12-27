@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import type { HonoAppEnv } from '../types'
 import { requireAuth } from '../middleware/auth'
-import { canAccessProject, canApproveInvoices, canDeleteRecord } from '../lib/scope'
+import { canAccessProject, canApproveInvoices, canDeleteRecord, generateSafeCode } from '../lib/scope'
 import { writeAuditLog } from '../lib/audit'
 
 export const invoicesRoutes = new Hono<HonoAppEnv>()
@@ -57,6 +57,9 @@ invoicesRoutes.get('/', async (c) => {
   }
 
   const projectId = c.req.query('projectId')
+  if (projectId && !canAccessProject(user, projectId)) {
+    return c.json({ error: 'Forbidden', code: 'FORBIDDEN' }, 403)
+  }
   const rows = projectId
     ? await c.env.DB.prepare(
         `SELECT * FROM invoices WHERE project_id = ? AND deleted_at IS NULL ORDER BY created_at DESC`,
@@ -92,7 +95,7 @@ invoicesRoutes.post('/', async (c) => {
   const subtotalInr = Math.round(d.lineItems.reduce((sum, l) => sum + l.amountInr, 0))
   const netPayableInr = Math.max(0, subtotalInr + d.gstInr - d.retentionInr - d.recoveryDeductionInr)
   const id = `inv-${crypto.randomUUID().slice(0, 8)}`
-  const invoiceCode = `INV-${Math.floor(5000 + Math.random() * 4900)}`
+  const invoiceCode = generateSafeCode('INV')
 
   await c.env.DB.prepare(
     `INSERT INTO invoices (
@@ -176,17 +179,26 @@ invoicesRoutes.patch('/:id', async (c) => {
       ? actor.id
       : (existing.verified_by_id as string | null)
   const approvedBy =
-    nextStatus === 'approved' ? actor.id : (existing.approved_by_id as string | null)
-  const paidAt = nextStatus === 'paid' ? now : (existing.paid_at as string | null)
+    nextStatus === 'approved'
+      ? (existing.approved_by_id as string | null) || actor.id
+      : (existing.approved_by_id as string | null)
+  const paidAt =
+    nextStatus === 'paid'
+      ? (existing.paid_at as string | null) || now
+      : (existing.paid_at as string | null)
 
   await c.env.DB.prepare(
     `UPDATE invoices
-     SET invoice_type = ?, invoice_number = ?, title = ?, description = ?, invoice_date = ?, due_date = ?,
-         line_items_json = ?, subtotal_inr = ?, gst_inr = ?, retention_inr = ?, recovery_deduction_inr = ?,
-         net_payable_inr = ?, status = ?, verified_by_id = ?, approved_by_id = ?, decision_note = ?, paid_at = ?
+     SET org_id = ?, po_id = ?, reconciliation_id = ?, invoice_type = ?, invoice_number = ?, title = ?, description = ?,
+         invoice_date = ?, due_date = ?, line_items_json = ?, subtotal_inr = ?, gst_inr = ?, retention_inr = ?,
+         recovery_deduction_inr = ?, net_payable_inr = ?, status = ?, verified_by_id = ?, approved_by_id = ?,
+         decision_note = ?, paid_at = ?
      WHERE id = ?`,
   )
     .bind(
+      d.orgId ?? existing.org_id,
+      d.poId !== undefined ? d.poId : existing.po_id,
+      d.reconciliationId !== undefined ? d.reconciliationId : existing.reconciliation_id,
       d.invoiceType ?? existing.invoice_type,
       d.invoiceNumber?.trim() ?? existing.invoice_number,
       d.title?.trim() ?? existing.title,
@@ -231,7 +243,7 @@ invoicesRoutes.delete('/:id', async (c) => {
     .bind(id)
     .first<Record<string, unknown>>()
   if (!existing) return c.json({ error: 'Invoice not found', code: 'NOT_FOUND' }, 404)
-  if (!canDeleteRecord(actor, String(existing.submitted_by_id))) {
+  if (!canDeleteRecord(actor, String(existing.submitted_by_id), String(existing.project_id))) {
     return c.json({ error: 'Not allowed to delete this invoice', code: 'FORBIDDEN' }, 403)
   }
 

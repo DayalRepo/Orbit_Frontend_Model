@@ -210,14 +210,16 @@ export function IssueDetail({ id }: { id: string }) {
   const editIssue = useOrbit((s) => s.editIssue)
   const deleteIssue = useOrbit((s) => s.deleteIssue)
   const createMaterialPass = useOrbit((s) => s.createMaterialPass)
-  const { close } = useRecord()
+  const { open, close } = useRecord()
   const [esc, setEsc] = useState(false)
   const [editing, setEditing] = useState(false)
   const [editTitle, setEditTitle] = useState('')
   const [editDesc, setEditDesc] = useState('')
   const [editLocation, setEditLocation] = useState('')
+  const [editDelayDays, setEditDelayDays] = useState(0)
   const [confirmDel, setConfirmDel] = useState(false)
   const i = allowed.issues.find((x) => x.id === id) as Issue
+  const linkedPass = i.linkedPassId ? (allowed.materialPasses ?? []).find((p) => p.id === i.linkedPassId) : undefined
   const project = allowed.projects.find((p) => p.id === i.projectId)
   const editable = canEditIssue(user, i, project)
   const ref: RecordRef = { kind: 'issue', id }
@@ -274,6 +276,7 @@ export function IssueDetail({ id }: { id: string }) {
                 setEditTitle(i.title)
                 setEditDesc(i.description)
                 setEditLocation(i.location)
+                setEditDelayDays(i.delayDays ?? 0)
                 setEditing(true)
               }}
             >
@@ -301,6 +304,24 @@ export function IssueDetail({ id }: { id: string }) {
           </InlineSelect>
         </PropertyRow>
         <PropertyRow label="Kind">{i.category}</PropertyRow>
+        {(i.isDelayIssue || i.delayCause || (i.delayDays ?? 0) > 0) && (
+          <PropertyRow label="Delay impact">
+            <span className="font-medium text-accent">
+              {i.delayCause ?? 'Delay'}{i.delayDays ? ` · ${i.delayDays} ${i.delayDays === 1 ? 'day' : 'days'}` : ''}
+            </span>
+          </PropertyRow>
+        )}
+        {linkedPass && (
+          <PropertyRow label="Linked Need Pass">
+            <button
+              type="button"
+              onClick={() => open({ kind: 'material_pass', id: linkedPass.id })}
+              className="font-code text-label font-medium text-tint hover:underline"
+            >
+              {linkedPass.passCode} · {linkedPass.status.replace('_', ' ')}
+            </button>
+          </PropertyRow>
+        )}
         <PropertyRow label="Reported by"><Person id={i.creatorId} /></PropertyRow>
         {i.financialImpact && <PropertyRow label="Money lost">{inrFull(i.financialImpact)}</PropertyRow>}
         {i.workPackageId && <WorkPackageProperty id={i.workPackageId} />}
@@ -319,7 +340,12 @@ export function IssueDetail({ id }: { id: string }) {
               <Button
                 variant="primary"
                 onClick={() => {
-                  editIssue(id, { title: editTitle.trim() || i.title, description: editDesc.trim(), location: editLocation.trim() })
+                  editIssue(id, {
+                    title: editTitle.trim() || i.title,
+                    description: editDesc.trim(),
+                    location: editLocation.trim(),
+                    ...(i.isDelayIssue || i.category === 'Delay' ? { delayDays: Math.max(0, editDelayDays) } : {}),
+                  })
                   toast('Problem updated')
                   setEditing(false)
                 }}
@@ -338,6 +364,12 @@ export function IssueDetail({ id }: { id: string }) {
               <span className="text-label font-medium text-ink">Location</span>
               <Input value={editLocation} onChange={(e) => setEditLocation(e.target.value)} className="mt-1 w-full" />
             </label>
+            {(i.isDelayIssue || i.category === 'Delay') && (
+              <label className="block">
+                <span className="text-label font-medium text-ink">Delay days</span>
+                <Input type="number" min={0} value={editDelayDays} onChange={(e) => setEditDelayDays(Number(e.target.value) || 0)} className="mt-1 w-full font-code" />
+              </label>
+            )}
             <label className="block">
               <span className="text-label font-medium text-ink">Description</span>
               <Textarea rows={4} value={editDesc} onChange={(e) => setEditDesc(e.target.value)} className="mt-1 w-full" />
@@ -429,10 +461,19 @@ export function RFIDetail({ id }: { id: string }) {
   const closeRFI = useOrbit((s) => s.closeRFI)
   const escalate = useOrbit((s) => s.escalateRFI)
   const remind = useOrbit((s) => s.remindRFI)
+  const editRFI = useOrbit((s) => s.editRFI)
+  const deleteRFI = useOrbit((s) => s.deleteRFI)
+  const { close } = useRecord()
   const [dialog, setDialog] = useState<'respond' | 'escalate' | null>(null)
+  const [editing, setEditing] = useState(false)
+  const [editSubject, setEditSubject] = useState('')
+  const [editQuestion, setEditQuestion] = useState('')
+  const [editDrawingRef, setEditDrawingRef] = useState('')
+  const [confirmDel, setConfirmDel] = useState(false)
   const r = allowed.rfis.find((x) => x.id === id)!
   const project = allowed.projects.find((p) => p.id === r.projectId)
   const manage = canManageRFI(user, project)
+  const canEditOrDelete = manage || r.raisedById === user.id
   const ref: RecordRef = { kind: 'rfi', id }
   const consultant = db.users.find((u) => u.id === r.sentToId)
   const pendingDays = daysBetween(r.raisedOn, r.response?.at.slice(0, 10) ?? todayIST())
@@ -458,6 +499,24 @@ export function RFIDetail({ id }: { id: string }) {
         )}
         {manage && r.status === 'open' && !r.escalated && <Button onClick={() => setDialog('escalate')}>Send to senior</Button>}
         {manage && r.status === 'answered' && <Button variant="primary" icon={<Check size={15} />} onClick={() => { closeRFI(id); toast(`${r.code} closed`) }}>Close question</Button>}
+        {canEditOrDelete && (
+          <>
+            <Button
+              icon={<Pencil size={14} />}
+              onClick={() => {
+                setEditSubject(r.subject)
+                setEditQuestion(r.question)
+                setEditDrawingRef(r.drawingRef)
+                setEditing(true)
+              }}
+            >
+              Edit
+            </Button>
+            <Button variant="danger" icon={<Trash2 size={14} />} onClick={() => setConfirmDel(true)}>
+              Delete
+            </Button>
+          </>
+        )}
       </Header>
       <EscalationNote esc={r.status === 'open' ? r.escalated : undefined} />
 
@@ -480,7 +539,77 @@ export function RFIDetail({ id }: { id: string }) {
         {r.workPackageId && <WorkPackageProperty id={r.workPackageId} />}
       </Properties>
 
+      <div className="mx-5 mb-4">
+        <AttachmentGallery projectId={r.projectId} entityKind="rfi" entityId={r.id} canEdit={canEditOrDelete} />
+      </div>
+
       <RecordFooter refTo={ref} projectId={r.projectId} towerId={r.towerId} related={r.related} source={r.source} canAttach={manage} />
+
+      {editing && (
+        <Sheet
+          title={`Edit ${r.code}`}
+          onClose={() => setEditing(false)}
+          footer={
+            <>
+              <Button onClick={() => setEditing(false)}>Cancel</Button>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  editRFI(id, {
+                    subject: editSubject.trim() || r.subject,
+                    question: editQuestion.trim() || r.question,
+                    drawingRef: editDrawingRef.trim() || r.drawingRef,
+                  })
+                  toast('Question updated')
+                  setEditing(false)
+                }}
+              >
+                Save changes
+              </Button>
+            </>
+          }
+        >
+          <div className="space-y-3">
+            <label className="block">
+              <span className="text-label font-medium text-ink">Subject</span>
+              <Input value={editSubject} onChange={(e) => setEditSubject(e.target.value)} className="mt-1 w-full" />
+            </label>
+            <label className="block">
+              <span className="text-label font-medium text-ink">Drawing reference</span>
+              <Input value={editDrawingRef} onChange={(e) => setEditDrawingRef(e.target.value)} className="mt-1 w-full" />
+            </label>
+            <label className="block">
+              <span className="text-label font-medium text-ink">Question</span>
+              <Textarea rows={4} value={editQuestion} onChange={(e) => setEditQuestion(e.target.value)} className="mt-1 w-full" />
+            </label>
+          </div>
+        </Sheet>
+      )}
+
+      {confirmDel && (
+        <Sheet
+          title={`Delete ${r.code}?`}
+          onClose={() => setConfirmDel(false)}
+          footer={
+            <>
+              <Button onClick={() => setConfirmDel(false)}>Cancel</Button>
+              <Button
+                variant="danger"
+                onClick={() => {
+                  deleteRFI(id)
+                  toast(`Deleted ${r.code}`)
+                  setConfirmDel(false)
+                  close()
+                }}
+              >
+                Delete question
+              </Button>
+            </>
+          }
+        >
+          <p className="text-body text-ink-2">This removes <strong>{r.subject}</strong> permanently.</p>
+        </Sheet>
+      )}
 
       {dialog === 'respond' && (
         <NoteDialog

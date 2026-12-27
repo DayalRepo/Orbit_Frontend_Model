@@ -6,7 +6,7 @@ import { Chip, Empty, Panel, Section, Status } from '@/components/ui/display'
 import { act } from '@/store/build'
 import { decideStorePO, fmtQty, itemStats, receivedAgainst, rejectIndent, rejectRequest, type ItemStats } from '@/store/stores'
 import { toast } from '@/store/ui'
-import { cn, fmtDate, fmtTime, inr, timeAgo } from '@/utils/format'
+import { cn, dueLabel, fmtDate, fmtTime, inr, timeAgo } from '@/utils/format'
 import { can } from '@/utils/permissions'
 import type { Scope } from '@/utils/scope'
 import type { DB, ID, IndentStatus, StorePO, StoreRequest, StoreRequestStatus, StorePOStatus } from '@/types'
@@ -105,27 +105,47 @@ export function RequestRow({ r, db, keeper, showWho = true }: { r: StoreRequest;
   const stage = r.stageId ? db.sequences[r.projectId]?.find((s) => s.id === r.stageId) : undefined
   const by = db.users.find((u) => u.id === r.requestedById)
   const stock = itemStats(db, it).stock
+  const remaining = Math.max(0, r.qty - r.issuedQty)
+  const due = dueLabel(r.neededBy)
   const live = r.status === 'open' || r.status === 'part_issued'
   return (
-    <div className="flex items-center gap-3 border-b border-line px-4 py-3 last:border-b-0">
+    <div className="flex items-start gap-3 border-b border-line px-3.5 py-3 last:border-b-0 sm:items-center sm:px-4">
       <div className="min-w-0 flex-1">
-        <p className="truncate text-label font-medium">{it.name}, {fmtQty(r.qty, it.unit)}</p>
-        <p className="truncate text-meta text-ink-2">
+        <p className="truncate text-[14px] font-semibold leading-snug text-ink">{it.name} · {fmtQty(r.qty, it.unit)}</p>
+        <p className="mt-0.5 truncate text-meta text-ink-2">
           {r.code} ·{' '}
-          {unit ? <button onClick={() => openUnit(unit.id)} className="hover:text-tint hover:underline">{unit.name}</button> : 'Site'}
-          {stage ? `, ${stage.name}` : ''}
-          {showWho && ` · ${by?.name}`} · {timeAgo(r.requestedAt)}
-          {r.status === 'part_issued' && ` · ${fmtQty(r.issuedQty, it.unit)} given`}
+          {unit ? <button onClick={() => openUnit(unit.id)} className="font-medium text-ink hover:text-tint hover:underline">{unit.name}</button> : 'Site'}
+          {stage ? ` (${stage.name})` : ''}
+          {showWho && by ? ` · ${by.name}` : ''} · {timeAgo(r.requestedAt)}
         </p>
-        {r.note && <p className="mt-0.5 truncate text-meta text-ink-2">“{r.note}”</p>}
+        <p className="mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-meta tnum">
+          {live && (
+            <span className={cn('font-medium', stock <= 0 ? 'text-accent' : stock < remaining ? 'text-warn' : 'text-ok')}>
+              In store: {fmtQty(Math.max(0, stock), it.unit)}
+            </span>
+          )}
+          {live && (
+            <span className={cn(due.overdue ? 'font-medium text-accent' : 'text-ink-3')}>
+              · Need {due.overdue ? due.text : due.text.toLowerCase()}
+            </span>
+          )}
+          {r.status === 'part_issued' && <span className="text-ink-2">· {fmtQty(r.issuedQty, it.unit)} issued</span>}
+          {r.note && <span className="truncate text-ink-3">· “{r.note}”</span>}
+        </p>
       </div>
-      <div className="flex shrink-0 items-center gap-2">
+      <div className="flex shrink-0 items-center gap-2 pt-0.5 sm:pt-0">
         {keeper && live ? (
           <>
             <button onClick={() => act((db, me) => rejectRequest(db, me, r.id, ''))} className="text-meta font-medium text-ink-2 hover:text-bad max-md:hidden">Turn down</button>
-            <Button data-tour="req-issue" size="sm" variant={stock > 0 ? 'primary' : 'secondary'} disabled={stock <= 0} title={stock <= 0 ? 'Nothing in store' : undefined} onClick={() => openStoreForm({ kind: 'issue', requestId: r.id })}>
-              {stock <= 0 ? 'No stock' : 'Issue'}
-            </Button>
+            {stock <= 0 ? (
+              <Button size="sm" variant="secondary" onClick={() => openStoreForm({ kind: 'indent', projectId: r.projectId, itemId: it.id })}>
+                Indent
+              </Button>
+            ) : (
+              <Button data-tour="req-issue" size="sm" variant="primary" onClick={() => openStoreForm({ kind: 'issue', requestId: r.id })}>
+                Issue
+              </Button>
+            )}
           </>
         ) : (
           // The person who asked reads it from their side: it is with the store, not "to issue"

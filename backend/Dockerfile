@@ -4,19 +4,24 @@ WORKDIR /app
 
 RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates && rm -rf /var/lib/apt/lists/*
 
-COPY backend/package.json backend/package-lock.json* ./
-RUN npm install --no-audit --no-fund --foreground-scripts
+COPY backend/package.json backend/package-lock.json ./
+RUN npm ci --no-audit --no-fund --foreground-scripts
 
-COPY backend/src ./src
-COPY backend/migrations ./migrations
-COPY backend/seeds ./seeds
-COPY backend/scripts ./scripts
-COPY backend/cloudflare.config.ts backend/tsconfig.json backend/docker-entrypoint.sh ./
-COPY public/ /public-assets/
+COPY --chown=node:node backend/src ./src
+COPY --chown=node:node backend/migrations ./migrations
+COPY --chown=node:node backend/seeds ./seeds
+COPY --chown=node:node backend/scripts ./scripts
+COPY --chown=node:node backend/cloudflare.config.ts backend/tsconfig.json backend/docker-entrypoint.sh ./
+COPY --chown=node:node public/ /public-assets/
 
-RUN sed -i 's/\r$//' /app/docker-entrypoint.sh && chmod +x /app/docker-entrypoint.sh
+RUN sed -i 's/\r$//' /app/docker-entrypoint.sh \
+ && chmod +x /app/docker-entrypoint.sh \
+ && mkdir -p /app/.cloudflare \
+ && chown node:node /app/.cloudflare
 
-ENV NODE_ENV=development
+USER node
+
+ENV NODE_ENV=production
 ENV APP_ENV=docker
 ENV ALLOW_DEMO_OTP=true
 ENV DEMO_OTP_CODE=123456

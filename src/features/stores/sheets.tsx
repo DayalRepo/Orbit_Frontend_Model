@@ -4,6 +4,7 @@ import { Button, Field, Input, Select, Textarea } from '@/components/ui/controls
 import { Sheet } from '@/components/ui/overlays'
 import { DueChips } from '@/features/forms/fields'
 import { act } from '@/store/build'
+import { createReturn } from '@/store/flow'
 import { createStorePO, fmtQty, importRealX, issueAgainst, itemStats, raiseIndent, raiseRequest, receiveGoods, receivedAgainst, unitUse, type RealXRow } from '@/store/stores'
 import { toast } from '@/store/ui'
 import { addDays, todayIST } from '@/data/clock'
@@ -320,6 +321,154 @@ export function GRNSheet({ poId, onClose }: { poId: ID; onClose: () => void }) {
           <Field label="Vehicle">{(id) => <Input id={id} value={vehicle} onChange={(e) => setVehicle(e.target.value)} placeholder="e.g. TS 07 UB 4412" />}</Field>
         </div>
         <Field label="Note">{(id) => <Textarea id={id} rows={2} value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. 40 bags set hard, sent back" />}</Field>
+      </div>
+    </Sheet>
+  )
+}
+
+/* ── Extra site material return back to warehouse ── */
+
+export function ReturnMaterialSheet({
+  projectId,
+  itemId,
+  unitId: initialUnitId,
+  linkedTaskId: initialTaskId,
+  linkedIssueId: initialIssueId,
+  onClose,
+}: {
+  projectId: ID
+  itemId?: ID
+  unitId?: ID
+  linkedTaskId?: ID
+  linkedIssueId?: ID
+  onClose: () => void
+}) {
+  const { db } = useScope()
+  const items = db.boq.filter((b) => b.projectId === projectId)
+  const units = db.units.filter((u) => u.projectId === projectId)
+  const tasks = db.tasks.filter((t) => t.projectId === projectId && t.status !== 'done')
+  const issues = db.issues.filter((i) => i.projectId === projectId && i.status !== 'resolved')
+  const engineers = db.users.filter((u) => u.projectIds.includes(projectId) && (u.role === 'site_engineer' || u.role === 'project_manager' || u.role === 'stores'))
+
+  const [item, setItem] = useState<ID>(itemId ?? items[0]?.id ?? '')
+  const [qty, setQty] = useState('')
+  const [unitId, setUnitId] = useState<ID>(initialUnitId ?? '')
+  const [linkedTaskId, setLinkedTaskId] = useState<ID>(initialTaskId ?? '')
+  const [linkedIssueId, setLinkedIssueId] = useState<ID>(initialIssueId ?? '')
+  const [engineerId, setEngineerId] = useState<ID>(engineers[0]?.id ?? '')
+  const [reason, setReason] = useState('')
+  const it = items.find((b) => b.id === item)
+  if (!it) return null
+  const q = numIn(qty)
+
+  return (
+    <Sheet
+      title="Log material returning from site"
+      subtitle="Record extra materials from tasks, issues, or villas coming back to the warehouse"
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button
+            variant="primary"
+            disabled={q <= 0}
+            onClick={() => {
+              const code = act((draft, me) =>
+                createReturn(draft, me, {
+                  projectId,
+                  itemId: it.id,
+                  qty: q,
+                  unitId: unitId || undefined,
+                  linkedTaskId: linkedTaskId || undefined,
+                  linkedIssueId: linkedIssueId || undefined,
+                  engineerId: engineerId || me,
+                  reason: reason.trim() || 'Extra material returned from site',
+                }),
+              )
+              toast(`${code} logged — ready for warehouse check-in`)
+              onClose()
+            }}
+          >
+            Log return
+          </Button>
+        </>
+      }
+    >
+      <div className="flex flex-col gap-4">
+        <Field label="Material">
+          {(id) => (
+            <Select id={id} value={item} onChange={(e) => setItem(e.target.value)}>
+              {items.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.code} · {b.name} ({b.unit})
+                </option>
+              ))}
+            </Select>
+          )}
+        </Field>
+        <div className="grid grid-cols-2 gap-3">
+          <Field label={`Quantity (${it.unit})`}>
+            {(id) => <Input id={id} type="number" inputMode="decimal" min={0} step={it.unit === 'MT' ? 0.1 : 1} value={qty} onChange={(e) => setQty(e.target.value)} placeholder="0" />}
+          </Field>
+          <Field label="Sent back by">
+            {(id) => (
+              <Select id={id} value={engineerId} onChange={(e) => setEngineerId(e.target.value)}>
+                {engineers.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+        </div>
+        {units.length > 0 && (
+          <Field label="Villa / Unit (optional)">
+            {(id) => (
+              <Select id={id} value={unitId} onChange={(e) => setUnitId(e.target.value)}>
+                <option value="">Site-wide / General</option>
+                {units.slice(0, 120).map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </Field>
+        )}
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          {tasks.length > 0 && (
+            <Field label="Linked task (optional)">
+              {(id) => (
+                <Select id={id} value={linkedTaskId} onChange={(e) => setLinkedTaskId(e.target.value)}>
+                  <option value="">None</option>
+                  {tasks.slice(0, 40).map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.code} · {t.title}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+          )}
+          {issues.length > 0 && (
+            <Field label="Linked issue (optional)">
+              {(id) => (
+                <Select id={id} value={linkedIssueId} onChange={(e) => setLinkedIssueId(e.target.value)}>
+                  <option value="">None</option>
+                  {issues.slice(0, 40).map((i) => (
+                    <option key={i.id} value={i.id}>
+                      {i.code} · {i.title}
+                    </option>
+                  ))}
+                </Select>
+              )}
+            </Field>
+          )}
+        </div>
+        <Field label="Reason / condition">
+          {(id) => <Textarea id={id} rows={2} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="e.g. Unused cement bags after slab pour, sealed and dry" />}
+        </Field>
       </div>
     </Sheet>
   )

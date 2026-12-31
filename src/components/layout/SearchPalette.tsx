@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom'
 import { ArrowRight, CornerDownLeft, FileText, FolderKanban, MessageSquare } from 'lucide-react'
 import { OrbitMark } from '@/components/ui/orbit'
 import { useOrbit } from '@/store/useOrbitStore'
-import { SUGGESTIONS } from '@/utils/mock-ai'
+import { AI_PROMPT_SUGGESTIONS } from '@/config/aiPrompts'
 import { cn } from '@/utils/format'
 import { useNavigate } from 'react-router-dom'
 import { useRecord } from '@/components/records/useRecord'
@@ -68,8 +68,9 @@ function Palette({ onClose }: { onClose: () => void }) {
 
   const term = q.trim()
   const asking = term.length >= 2
+  const suggestions = AI_PROMPT_SUGGESTIONS[persona] ?? AI_PROMPT_SUGGESTIONS.executive
   // Row 0 is always "Ask Orbit" once there is a question; records follow
-  const total = asking ? hits.length + 1 : SUGGESTIONS[persona].length
+  const total = asking ? hits.length + 1 : suggestions.length
   useEffect(() => setActive(0), [q])
 
   const ask = (text = term) => {
@@ -84,7 +85,7 @@ function Palette({ onClose }: { onClose: () => void }) {
   }
 
   const pick = (i: number) => {
-    if (!asking) return ask(SUGGESTIONS[persona][i])
+    if (!asking) return ask(suggestions[i])
     if (i === 0) return ask()
     choose(hits[i - 1])
   }
@@ -153,14 +154,14 @@ function Palette({ onClose }: { onClose: () => void }) {
           ) : (
             <>
               <p className="px-3 pb-1 pt-2 text-micro font-medium text-ink-3">Try asking</p>
-              {SUGGESTIONS[persona].map((sug, i) => (
+              {suggestions.map((sug, i) => (
                 <button key={sug} onMouseEnter={() => setActive(i)} onClick={() => ask(sug)} className={row(i)}>
                   <span className="flex size-7 shrink-0 items-center justify-center text-ink-3"><ArrowRight size={14} /></span>
                   <span className="min-w-0 flex-1 truncate text-label text-ink">{sug}</span>
                   {active === i && <CornerDownLeft size={14} className="shrink-0 text-ink-3" />}
                 </button>
               ))}
-              <p className="px-3 pb-2 pt-3 text-meta text-ink-3">Or type a name or place: "steel", "Floor 12", "Treasor".</p>
+              <p className="px-3 pb-2 pt-3 text-meta text-ink-3">Or type a code, material, unit, or project name.</p>
             </>
           )}
         </div>

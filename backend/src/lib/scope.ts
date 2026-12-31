@@ -1,13 +1,17 @@
 import type { AuthUser, RoleKey } from '../types'
 
-const FINANCE_ROLES = new Set<RoleKey>(['executive', 'project_lead', 'project_manager', 'procurement', 'commercial'])
-const ADMIN_ROLES = new Set<RoleKey>(['executive', 'project_manager'])
-const QC_ROLES = new Set<RoleKey>(['executive', 'project_lead', 'project_manager', 'qc', 'survey', 'safety'])
-const SAFETY_ROLES = new Set<RoleKey>(['executive', 'project_lead', 'project_manager', 'safety', 'qc'])
-const PASS_APPROVE_ROLES = new Set<RoleKey>(['executive', 'project_lead', 'project_manager', 'stores', 'procurement'])
-const INVOICE_APPROVE_ROLES = new Set<RoleKey>(['executive', 'project_lead', 'project_manager', 'commercial'])
-const STORES_ROLES = new Set<RoleKey>(['executive', 'project_lead', 'project_manager', 'stores', 'procurement', 'site_engineer', 'package_manager'])
-const PROCUREMENT_ROLES = new Set<RoleKey>(['executive', 'project_lead', 'project_manager', 'procurement', 'commercial', 'stores'])
+const FINANCE_ROLES = new Set<RoleKey>(['super_admin', 'executive', 'project_lead', 'project_manager', 'procurement', 'commercial'])
+const ADMIN_ROLES = new Set<RoleKey>(['super_admin', 'executive', 'project_manager'])
+const QC_ROLES = new Set<RoleKey>(['super_admin', 'executive', 'project_lead', 'project_manager', 'qc', 'survey', 'safety'])
+const SAFETY_ROLES = new Set<RoleKey>(['super_admin', 'executive', 'project_lead', 'project_manager', 'safety', 'qc'])
+const PASS_APPROVE_ROLES = new Set<RoleKey>(['super_admin', 'executive', 'project_lead', 'project_manager', 'stores', 'procurement'])
+const INVOICE_APPROVE_ROLES = new Set<RoleKey>(['super_admin', 'executive', 'project_lead', 'project_manager', 'commercial'])
+const STORES_ROLES = new Set<RoleKey>(['super_admin', 'executive', 'project_lead', 'project_manager', 'stores', 'procurement', 'site_engineer', 'package_manager'])
+const PROCUREMENT_ROLES = new Set<RoleKey>(['super_admin', 'executive', 'project_lead', 'project_manager', 'procurement', 'commercial', 'stores'])
+
+export function isSuperAdmin(role: RoleKey): boolean {
+  return role === 'super_admin'
+}
 
 export function canSeeFinance(role: RoleKey): boolean {
   return FINANCE_ROLES.has(role)
@@ -18,9 +22,10 @@ export function canManageUsers(role: RoleKey): boolean {
 }
 
 export function canManageTargetRole(actorRole: RoleKey, targetRole: RoleKey): boolean {
-  if (actorRole === 'executive') return true
+  if (actorRole === 'super_admin') return true
+  if (actorRole === 'executive') return targetRole !== 'super_admin'
   if (actorRole === 'project_manager') {
-    return targetRole !== 'executive'
+    return targetRole !== 'super_admin' && targetRole !== 'executive'
   }
   return false
 }
@@ -49,7 +54,33 @@ export function canManageProcurement(role: RoleKey): boolean {
   return PROCUREMENT_ROLES.has(role)
 }
 
+/**
+ * Single source of truth for allowed projects within a user's organization.
+ * Strictly enforces: Organization (company_id) -> Assigned Projects.
+ */
+export function getAllowedProjectIds(user: AuthUser): string[] {
+  const orgProjects = user.companyProjectIds ?? user.projectIds
+  if (
+    user.role === 'executive' ||
+    user.role === 'project_lead' ||
+    user.role === 'procurement' ||
+    user.role === 'commercial'
+  ) {
+    return orgProjects
+  }
+  if (user.companyProjectIds) {
+    const allowedSet = new Set(user.companyProjectIds)
+    return user.projectIds.filter((pid) => allowedSet.has(pid))
+  }
+  return user.projectIds
+}
+
 export function canAccessProject(user: AuthUser, projectId: string): boolean {
+  if (user.role === 'super_admin') return true
+  // Hard organization boundary: a user may NEVER access a project outside their own company
+  if (user.companyProjectIds && !user.companyProjectIds.includes(projectId)) {
+    return false
+  }
   if (
     user.role === 'executive' ||
     user.role === 'project_lead' ||
@@ -61,13 +92,32 @@ export function canAccessProject(user: AuthUser, projectId: string): boolean {
   return user.projectIds.includes(projectId)
 }
 
+export async function isUserInCompany(
+  db: D1Database,
+  companyId: string,
+  userId: string,
+): Promise<boolean> {
+  const row = await db
+    .prepare(`SELECT id FROM users WHERE id = ? AND company_id = ? AND deleted_at IS NULL LIMIT 1`)
+    .bind(userId, companyId)
+    .first<{ id: string }>()
+  return Boolean(row)
+}
+
 export function canDeleteRecord(
   user: AuthUser,
   creatorId?: string | null,
   projectId?: string | null,
 ): boolean {
   if (projectId && !canAccessProject(user, projectId)) return false
-  if (user.role === 'executive' || user.role === 'project_lead' || user.role === 'project_manager') return true
+  if (
+    user.role === 'super_admin' ||
+    user.role === 'executive' ||
+    user.role === 'project_lead' ||
+    user.role === 'project_manager'
+  ) {
+    return true
+  }
   return Boolean(creatorId && creatorId === user.id)
 }
 

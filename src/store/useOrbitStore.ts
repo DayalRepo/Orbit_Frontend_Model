@@ -1,12 +1,8 @@
 import { create } from 'zustand'
 import { createJSONStorage, persist } from 'zustand/middleware'
-import { seedVillaConversations, seedVillaMessages } from '@/data/villa-chats'
 import { immer } from 'zustand/middleware/immer'
-import { addDays, nowISO, rollForward, todayIST } from '@/data/clock'
+import { addDays, nowISO, todayIST } from '@/data/clock'
 import { createEmptyDB } from '@/data/empty'
-import { createSeed } from '@/data/seed'
-import { PERSONA_USER } from '@/data/users'
-import { env } from '@/services/env'
 import type {
   Approval, ApprovalStatus, ApprovalType, AskTurn, Attachment, Conversation, DailyProgressReport, DB, Delivery,
   DeliveryStatus, DocumentCategory, Escalation, ID, Invoice, Issue, IssueStatus, MaterialPass, MaterialRequest,
@@ -211,11 +207,11 @@ export interface DeliveryLogInput {
 const DEFAULT_SELECTION: Record<PersonaId, string> = {
   executive: 'all',
   project_lead: 'all',
-  project_manager: 'p-meadows',
-  site_engineer: 'p-meadows',
-  qc: 'p-meadows',
-  safety: 'p-meadows',
-  stores: 'p-meadows',
+  project_manager: 'all',
+  site_engineer: 'all',
+  qc: 'all',
+  safety: 'all',
+  stores: 'all',
 }
 
 interface OrbitState {
@@ -323,24 +319,32 @@ interface OrbitState {
 export const useOrbit = create<OrbitState>()(
   persist(
     immer((set, get) => {
-      const me = () => get().activeUserId || PERSONA_USER[get().persona]
+      const me = () => {
+        const s = get()
+        if (s.activeUserId) return s.activeUserId
+        return s.db.users.find((u) => u.role === s.persona)?.id ?? s.db.users[0]?.id ?? ''
+      }
 
       return {
-        db: env.dataMode === 'api' ? createEmptyDB() : createSeed(),
-        hydrated: env.dataMode !== 'api',
+        db: createEmptyDB(),
+        hydrated: false,
         persona: 'executive',
         activeUserId: null,
         projectByPersona: { ...DEFAULT_SELECTION },
         seedDate: todayIST(),
 
         setHydrated: (v) => set((s) => { s.hydrated = v }),
-        switchPersona: (p) => set((s) => { s.persona = p; s.activeUserId = PERSONA_USER[p] }),
+        switchPersona: (p) =>
+          set((s) => {
+            s.persona = p
+            s.activeUserId = s.db.users.find((u) => u.role === p)?.id ?? s.db.users[0]?.id ?? null
+          }),
         setActiveUserId: (id) => set((s) => { s.activeUserId = id }),
         setProject: (id) => set((s) => { s.projectByPersona[s.persona] = id }),
         resetStore: () =>
           set((s) => {
-            s.db = env.dataMode === 'api' ? createEmptyDB() : createSeed()
-            s.hydrated = env.dataMode !== 'api'
+            s.db = createEmptyDB()
+            s.hydrated = false
             s.projectByPersona = { ...DEFAULT_SELECTION }
             s.seedDate = todayIST()
           }),
@@ -1541,37 +1545,25 @@ export const useOrbit = create<OrbitState>()(
     }),
     {
       name: STORAGE_KEY,
-      // Bumped whenever the schema changes shape, so stale cached state is discarded
-      version: 17,
-      migrate: (persisted, version) => (version < 17 ? (undefined as unknown as OrbitState) : (persisted as OrbitState)),
+      // Bumped to 18 to purge any legacy cached local/demo snapshots on mobile devices
+      version: 18,
+      migrate: (persisted, version) => (version < 18 ? (undefined as unknown as OrbitState) : (persisted as OrbitState)),
       storage: safeStorage,
       partialize: (s) => ({ db: s.db, persona: s.persona, activeUserId: s.activeUserId, projectByPersona: s.projectByPersona, seedDate: s.seedDate }) as OrbitState,
       merge: (persisted, current) => {
         const p = persisted as Partial<OrbitState> | undefined
         if (!p?.db) return current
-        const today = todayIST()
-        const shift = env.dataMode !== 'api' && p.seedDate ? daysBetween(p.seedDate, today) : 0
-        const db = shift > 0 ? rollForward(p.db, shift) : p.db
         return {
           ...current,
           ...p,
           projectByPersona: { ...DEFAULT_SELECTION, ...(p.projectByPersona ?? {}) },
-          db: env.dataMode === 'api' ? db : withVillaChats(db),
-          seedDate: today,
+          db: p.db,
+          seedDate: todayIST(),
         }
       },
     },
   ),
 )
-
-/** Demo data saved before the villa chats existed gets them added, without losing anything else */
-function withVillaChats(db: DB): DB {
-  const have = new Set(db.conversations.map((c) => c.id))
-  const add = seedVillaConversations().filter((c) => !have.has(c.id))
-  if (!add.length) return db
-  const ids = new Set(add.map((c) => c.id))
-  return { ...db, conversations: [...db.conversations, ...add], messages: [...db.messages, ...seedVillaMessages().filter((m) => ids.has(m.conversationId))] }
-}
 
 /** A PO that has cleared approval is expected on site */
 function openDeliveries(db: DB, po: PurchaseOrder, actor: ID) {
@@ -1605,7 +1597,7 @@ export function useCurrentUser(): User {
   const persona = useOrbit((s) => s.persona)
   const activeUserId = useOrbit((s) => s.activeUserId)
   const users = useOrbit((s) => s.db.users)
-  return (activeUserId ? users.find((u) => u.id === activeUserId) : undefined) ?? users.find((u) => u.id === PERSONA_USER[persona]) ?? users[0] ?? FALLBACK_USER
+  return (activeUserId ? users.find((u) => u.id === activeUserId) : undefined) ?? users.find((u) => u.role === persona) ?? users[0] ?? FALLBACK_USER
 }
 
 export type { ApprovalType, RecordKind }

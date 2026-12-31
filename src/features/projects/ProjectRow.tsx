@@ -1,7 +1,7 @@
 import { ChevronRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { Progress } from '@/components/ui/display'
-import { projectImage, projectImagePosition } from '@/data/stock'
+import { projectImage, projectImagePosition } from '@/utils/siteHelpers'
 import { useOrbit } from '@/store/useOrbitStore'
 import { cn, fmtDate, inr } from '@/utils/format'
 import { budgetText, finishText, moneyOf } from '@/utils/project'
@@ -23,7 +23,7 @@ export function ProjectRow({ project: p, blockers }: { project: Project; blocker
       onClick={() => setProject(p.id)}
       className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-3 border-b border-line px-4 py-3.5 last:border-b-0 hover:bg-hover"
     >
-      <img src={projectImage(p.id)} alt="" loading="lazy" className="size-12 rounded-control object-cover sm:size-[60px]" style={{ objectPosition: projectImagePosition(p.id) }} />
+      <img src={projectImage(p)} alt="" loading="lazy" className="size-12 rounded-control object-cover sm:size-[60px]" style={{ objectPosition: projectImagePosition() }} />
       <span className="min-w-0">
         <span className="flex items-baseline justify-between gap-2">
           <span className="line-clamp-2 text-body font-semibold leading-snug">{p.name}</span>

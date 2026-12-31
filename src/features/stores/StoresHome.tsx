@@ -11,6 +11,7 @@ import type { DB, Project, StorePO } from '@/types'
 import { PORow, RequestRow, storeRoles } from './StoresSection'
 import { ReturnRow } from './MaterialUse'
 import { openStoreForm } from './ui'
+import { OrbitSummary } from '@/features/home/DaySummary'
 
 const DAY = 86_400_000
 /** The cover bar is full at two weeks: past that, a material is not a worry this week */
@@ -155,6 +156,7 @@ export function StoresHome({ scope, project }: { scope: Scope; project: Project 
   return (
     <div className="mx-auto flex w-full max-w-[820px] flex-col gap-7 px-4 py-4 md:px-8 md:py-8">
       <h1 className="sr-only">Warehouse Home</h1>
+      <OrbitSummary projectId={project.id} />
 
       {/* Warehouse header with compact icon+arrow pill & single-line 4-KPI strip */}
       <Panel tour="store-glance">

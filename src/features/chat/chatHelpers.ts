@@ -1,8 +1,8 @@
 import { apiRequest } from '@/services/apiClient'
 import { env } from '@/services/env'
 import { enqueueMutation } from '@/services/syncQueue'
-import { projectImage, projectImagePosition, stock, type StockName } from '@/data/stock'
-import type { Attachment, Conversation, ID, RecordRef, User } from '@/types'
+import { projectImage, projectImagePosition, stockAsset, type StockName } from '@/utils/siteHelpers'
+import type { Attachment, Conversation, ID, Project, RecordRef, User } from '@/types'
 
 export function conversationTitle(c: Conversation, me: ID, users: User[]): string {
   if (c.kind !== 'dm') return c.name
@@ -13,24 +13,23 @@ export function conversationTitle(c: Conversation, me: ID, users: User[]): strin
   return others.join(', ') || c.name
 }
 
-export const COMPANY_CHAT_PHOTOS: Record<string, StockName> = {
-  'c-announce': 'villa-finished',
-  'c-procurement': 'store-cement',
-  'c-leadership': 'engineer',
-  'c-dpr': 'aerial-site',
-  'c-safety': 'scaffold',
-  'c-treasor-structure': 'rebar-slab',
-  'c-treasor-mep': 'bare-room',
-  'c-site-a': 'concrete-pour',
-  'c-pm-qc': 'rebar-slab',
-  'c-pm-store': 'store-cement',
+function topicStockName(c: Conversation): StockName {
+  const hay = `${c.name} ${c.topic ?? ''} ${c.group ?? ''}`.toLowerCase()
+  if (/safety|hse|ptw|scaffold/.test(hay)) return 'scaffold'
+  if (/store|cement|procure|material|warehouse/.test(hay)) return 'store-cement'
+  if (/qc|rebar|struct|slab|quality/.test(hay)) return 'rebar-slab'
+  if (/mep|elec|plumb/.test(hay)) return 'bare-room'
+  if (/dpr|daily|report|site/.test(hay)) return 'aerial-site'
+  if (/announce|villa|finish/.test(hay)) return 'villa-finished'
+  return 'engineer'
 }
 
-export function groupPhotoSrc(c: Conversation): { src: string; pos: string } {
-  const subject = COMPANY_CHAT_PHOTOS[c.id]
-  const src = subject ? stock(subject) : c.projectId ? projectImage(c.projectId) : stock('engineer')
-  const pos = !subject && c.projectId ? projectImagePosition(c.projectId) : '50% 50%'
-  return { src, pos }
+export function groupPhotoSrc(c: Conversation, projects?: Project[]): { src: string; pos: string } {
+  const proj = c.projectId && projects ? projects.find((p) => p.id === c.projectId) : undefined
+  if (proj?.photoUrl) {
+    return { src: projectImage(proj), pos: projectImagePosition() }
+  }
+  return { src: stockAsset(topicStockName(c)), pos: '50% 50%' }
 }
 
 const NAME_TONES = [

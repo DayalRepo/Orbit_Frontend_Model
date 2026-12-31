@@ -9,6 +9,7 @@ import { cn, fmtDate } from '@/utils/format'
 import type { Scope } from '@/utils/scope'
 import { rank, toWorkItems } from '@/utils/work-items'
 import type { SafetyInspection, SafetyInspectionKind } from '@/types'
+import { OrbitSummary } from '@/features/home/DaySummary'
 import { SafetyFormSheet, SafetyRecordRow } from './SafetySection'
 
 function KpiCell({ to, value, label, note, alert }: { to: string; value: number | string; label: string; note: string; alert?: boolean }) {
@@ -54,6 +55,7 @@ export function SafetyHome({ scope }: { scope: Scope }) {
   return (
     <div className="mx-auto flex w-full max-w-[820px] flex-col gap-7 px-4 py-4 md:px-8 md:py-8">
       <h1 className="sr-only">Safety Home</h1>
+      <OrbitSummary projectId={selected?.id ?? 'all'} />
 
       <Panel>
         <div className="flex items-center gap-3 border-b border-line px-3.5 py-3 sm:px-4">

@@ -5,6 +5,7 @@ import { Link, Outlet, useLocation, useMatch, useNavigate, useSearchParams } fro
 import { IconButton } from '@/components/ui/controls'
 import { getPlatformIconSpec } from '@/components/ui/Icon'
 import { OrbitLogo } from '@/components/ui/ArchMark'
+import { OrbitMark } from '@/components/ui/orbit'
 import { hapticLight, hapticMedium } from '@/platform/haptics'
 import { isNativePlatform } from '@/platform/runtime'
 import { Avatar } from '@/components/ui/display'
@@ -118,7 +119,7 @@ function useRememberOpened() {
 function MobileProjectBar() {
   const { pathname } = useLocation()
   const { user } = useScope()
-  if (worksOnOneProject(user) || /^\/projects\/./.test(pathname) || pathname === '/ask' || pathname === '/admin') return null
+  if (worksOnOneProject(user) || /^\/projects\/./.test(pathname) || pathname === '/ask' || pathname === '/admin' || pathname === '/super-admin') return null
   return (
     <div className="px-4 pt-3 md:hidden">
       <ProjectSelector fullWidth />
@@ -138,6 +139,7 @@ export function dismissTransientOverlays() {
 
 function MobileHeader() {
   const setSearch = useUI((s) => s.setSearchOpen)
+  const navigate = useNavigate()
   const { user, selected } = useScope()
   const iconSpec = getPlatformIconSpec()
   const isAndroid = iconSpec.platform === 'android'
@@ -163,7 +165,17 @@ function MobileHeader() {
         </span>
       </div>
       <div className="flex shrink-0 items-center">
-        <IconButton data-tour="search" label="Ask Orbit or search" onClick={() => setSearch(true)}>
+        <IconButton
+          label="Ask Orbit AI"
+          onClick={() => {
+            hapticLight()
+            dismissTransientOverlays()
+            navigate('/ask')
+          }}
+        >
+          <OrbitMark size={18} className="text-tint" />
+        </IconButton>
+        <IconButton data-tour="search" label="Search site records" onClick={() => setSearch(true)}>
           <Search size={iconSpec.headerSize} strokeWidth={iconSpec.headerStroke} />
         </IconButton>
         <BellButton />
@@ -254,6 +266,7 @@ function BottomNav() {
 export function AppShell() {
   const { pathname } = useLocation()
   const inConversation = useMatch('/chat/:id')
+  const isAskRoute = pathname === '/ask'
   const collapsed = useShell((s) => s.collapsed)
   useShortcuts()
   useRememberOpened()
@@ -265,21 +278,36 @@ export function AppShell() {
   }, [pathname])
 
   const hideMobileChrome = !!inConversation
+  const isFullViewportRoute = !!inConversation || isAskRoute
+  const showFab = !hideMobileChrome && !isAskRoute && !pathname.startsWith('/chat')
 
   return (
-    <div className={cn('min-h-dvh overflow-x-clip transition-[padding] duration-200', collapsed ? 'md:pl-[60px]' : 'md:pl-64')}>
+    <div
+      className={cn(
+        'overflow-x-clip transition-[padding] duration-200',
+        isFullViewportRoute ? 'h-[var(--vv-height,100dvh)]' : 'min-h-[var(--vv-height,100dvh)]',
+        collapsed ? 'md:pl-[60px]' : 'md:pl-64',
+      )}
+    >
       <Sidebar />
-      <div className="flex min-h-dvh min-w-0 flex-col">
+      <div className={cn('flex min-w-0 flex-col', isFullViewportRoute ? 'h-full min-h-0' : 'min-h-[var(--vv-height,100dvh)]')}>
         <OfflineBanner />
         {!hideMobileChrome && <MobileHeader />}
         <DesktopTopBar />
         {!hideMobileChrome && <MobileProjectBar />}
-        <main className={cn('min-w-0 flex-1', !hideMobileChrome && 'pb-[calc(144px+var(--safe-bottom))] md:pb-0')}>
+        <main
+          className={cn(
+            'min-w-0 flex-1',
+            isFullViewportRoute
+              ? 'flex min-h-0 flex-col overflow-hidden pb-0'
+              : !hideMobileChrome && 'app-main-padded pb-[calc(var(--mobile-nav-h)+18px)] md:pb-0',
+          )}
+        >
           <Outlet />
         </main>
       </div>
       {!hideMobileChrome && <BottomNav />}
-      {!hideMobileChrome && <CreateFab />}
+      {showFab && <CreateFab />}
       <RecordDrawer />
       <BuildOverlays />
       <FormHost />

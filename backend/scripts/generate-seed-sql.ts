@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { createSeed } from '../../src/data/seed.ts'
+import { createSeed } from '../seeds/fixtures/seed.ts'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 const repoRoot = path.resolve(__dirname, '../..')
@@ -88,9 +88,15 @@ function main(): void {
     '',
   ]
 
-  // 1. Company (Multi-tenant client organization running on Orbit)
+  // 1. Platform & Client Companies (Multi-tenant client organizations running on Orbit)
   lines.push(
-    `INSERT OR REPLACE INTO companies (id, name, city, country_code, currency, slug, status, plan_tier, active_roles_json) VALUES (${sqlStr(db.company.id)}, ${sqlStr(db.company.name)}, ${sqlStr(db.company.city)}, 'IN', 'INR', 'hallmark-residences', 'active', 'enterprise', '["executive","project_lead","project_manager","qc","safety","site_engineer","stores"]');`,
+    `INSERT OR REPLACE INTO companies (id, name, city, country_code, currency, slug, status, plan_tier, active_roles_json, ai_monthly_budget_inr, ai_enabled) VALUES ('c-orbit-platform', 'Orbit Platform', 'Hyderabad', 'IN', 'INR', 'orbit-platform', 'active', 'platform', '["super_admin","executive","project_lead","project_manager","qc","safety","site_engineer","stores"]', 900.0, 1);`,
+  )
+  lines.push(
+    `INSERT OR REPLACE INTO companies (id, name, city, country_code, currency, slug, status, plan_tier, active_roles_json, ai_monthly_budget_inr, ai_enabled) VALUES (${sqlStr(db.company.id)}, ${sqlStr(db.company.name)}, ${sqlStr(db.company.city)}, 'IN', 'INR', 'hallmark-residences', 'active', 'enterprise', '["executive","project_lead","project_manager","qc","safety","site_engineer","stores"]', 300.0, 1);`,
+  )
+  lines.push(
+    `INSERT OR REPLACE INTO users (id, company_id, org_id, name, initials, title, role, department, phone_e164, responsibility, units_label, is_active, is_demo_account) VALUES ('u-super-admin', 'c-orbit-platform', NULL, 'Orbit Platform Admin', 'OA', 'Super Admin · Multi-Tenant Onboarding', 'super_admin', 'Platform Operations', '+919000000000', 'Onboard organizations, projects, 3D configs, users, and work across Orbit', NULL, 1, 1);`,
   )
 
   // 2. Organizations (strict E.164 phones)

@@ -138,7 +138,12 @@
   color-scheme: light;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-bottom-active: var(--safe-bottom);
   --keyboard-height: 0px;
+  --kb-overlay-offset: 0px;
+  --vv-height: 100dvh;
+  --mobile-header-h: calc(56px + var(--safe-top));
+  --mobile-nav-h: calc(62px + var(--safe-bottom));
   --av-0-bg: #e9effd; --av-0-fg: #2552c7;
   --av-1-bg: #e6f3eb; --av-1-fg: #1d7543;
   --av-2-bg: #fbeee2; --av-2-fg: #a85410;
@@ -149,6 +154,8 @@
 
 /* Platform-specific typography (Apple HIG SF Pro vs Android Material 3 Roboto), shadows, and native tuning */
 :root.platform-ios {
+  --mobile-header-h: calc(48px + var(--safe-top));
+  --mobile-nav-h: calc(54px + var(--safe-bottom));
   --font-sans: -apple-system, 'SF Pro Text', 'SF Pro Display', 'Inter Variable', sans-serif;
   --text-micro: 11px;
   --text-micro--line-height: 13px;
@@ -178,6 +185,22 @@
   --shadow-card: 0 0 0 0.5px var(--color-line), 0 1px 3px rgb(27 26 24 / 0.04);
   --shadow-float: 0 0 0 0.5px var(--color-line), 0 10px 32px rgb(0 0 0 / 0.16);
   --shadow-fab: 0 8px 24px -6px color-mix(in oklab, var(--color-tint) 55%, transparent);
+}
+
+/* Native Android applies systemBars + IME padding in MainActivity.java; zero WebView safe-area vars to prevent double padding */
+:root[data-native='true'] {
+  --vv-height: 100%;
+}
+
+:root.platform-android[data-native='true'] {
+  --safe-top: 0px;
+  --safe-bottom: 0px;
+  --safe-bottom-active: 0px;
+}
+
+:root.keyboard-open {
+  --safe-bottom-active: 0px;
+  --mobile-nav-h: 0px;
 }
 
 :root.platform-android {
@@ -327,8 +350,21 @@
   :root.keyboard-open .mobile-bottom-chrome {
     display: none !important;
   }
-  :root.keyboard-open .ask-composer {
-    bottom: 0 !important;
+  :root.keyboard-open .app-main-padded {
+    padding-bottom: 0px !important;
+  }
+  :root.keyboard-open .auth-scroll-inner {
+    justify-content: flex-start !important;
+  }
+  :root.keyboard-open .auth-card {
+    margin-top: 6px !important;
+    margin-bottom: 14px !important;
+  }
+  :root.keyboard-open .auth-footer-note {
+    display: none !important;
+  }
+  input, select, textarea {
+    scroll-margin-bottom: 96px;
   }
   button:disabled {
     cursor: not-allowed;

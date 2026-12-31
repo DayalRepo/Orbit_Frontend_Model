@@ -47,7 +47,7 @@ if (!isRemote) {
   }
   const db = new DatabaseSync(sqliteFile)
   try {
-    const existing = db.prepare(`SELECT COUNT(*) AS cnt FROM companies`).get() as { cnt: number } | undefined
+    const existing = db.prepare(`SELECT COUNT(*) AS cnt FROM projects`).get() as { cnt: number } | undefined
     if (existing && existing.cnt > 0 && !isForce) {
       console.log(`Local D1 SQLite (${path.basename(sqliteFile)}) already seeded — skipping (pass --force to re-seed).`)
       process.exit(0)

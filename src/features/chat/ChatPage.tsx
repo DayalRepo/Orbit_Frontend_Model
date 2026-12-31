@@ -1,7 +1,7 @@
 import { Link, useParams } from 'react-router-dom'
 import { Button } from '@/components/ui/controls'
 import { Empty } from '@/components/ui/display'
-import { projectImage, stock } from '@/data/stock'
+import { projectImage, stockAsset } from '@/utils/siteHelpers'
 import { cn } from '@/utils/format'
 import { useScope } from '@/utils/scope'
 import { ChatList } from './ChatList'
@@ -16,7 +16,7 @@ export function ChatPage() {
     <div
       className={cn(
         'flex min-h-0 w-full overflow-hidden md:h-[calc(100dvh-57px)]',
-        conversationId ? 'h-[100dvh] md:h-[calc(100dvh-57px)]' : 'min-h-[calc(100dvh-120px)]',
+        conversationId ? 'h-full flex-1' : 'min-h-[calc(var(--vv-height,100dvh)-var(--mobile-header-h)-var(--mobile-nav-h))]',
       )}
     >
       <div
@@ -49,7 +49,7 @@ export function ChatPage() {
           <Empty
             illustration={
               <img
-                src={scope.selection === 'all' ? stock('engineer') : projectImage(scope.selection)}
+                src={scope.selected ? projectImage(scope.selected) : stockAsset('engineer')}
                 alt=""
                 className="h-24 w-36 rounded-[14px] object-cover"
               />

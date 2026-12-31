@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Search } from 'lucide-react'
 import { Navigate } from 'react-router-dom'
 import { Chip, Empty, Panel } from '@/components/ui/display'
-import { OrbitNote } from '@/components/ui/orbit'
+import { OrbitSummary } from '@/features/home/DaySummary'
 import { useOrbit } from '@/store/useOrbitStore'
 import { isSiteBound, worksOnOneProject } from '@/utils/permissions'
 import { useScope } from '@/utils/scope'
@@ -29,23 +29,10 @@ export function ProjectsPage() {
     (p) => (status === 'all' || p.status === status) && (!term || `${p.name} ${p.location} ${p.type} ${p.stage}`.toLowerCase().includes(term)),
   )
 
-  const late = allowed.projects.filter((p) => p.status === 'delayed')
-  const risky = allowed.projects.filter((p) => p.status === 'at_risk')
-  const worst = [...allowed.projects]
-    .map((p) => ({ p, n: items.filter((i) => i.projectId === p.id && isCriticalBlocker(i)).length }))
-    .sort((a, b) => b.n - a.n)[0]
-  const names = (ps: typeof late) => ps.map((p) => p.shortName).join(', ')
-  const note = [
-    late.length || risky.length
-      ? [late.length ? `${names(late)} ${late.length === 1 ? 'is' : 'are'} late.` : '', risky.length ? `${names(risky)} may be late.` : ''].filter(Boolean).join(' ')
-      : `All ${allowed.projects.length} projects are on time.`,
-    worst?.n ? `${worst.p.shortName} has the most stopped work (${worst.n}).` : '',
-  ].filter(Boolean).join(' ')
-
   return (
     <div className="mx-auto w-full max-w-[860px] px-4 py-4 md:px-8 md:py-7">
       <h1 className="mb-3 text-title font-semibold max-md:sr-only">Projects</h1>
-      {allowed.projects.length > 1 && <OrbitNote className="mb-4">{note}</OrbitNote>}
+      {allowed.projects.length > 1 && <OrbitSummary projectId="all" compact className="mb-4" />}
       <div className="flex flex-wrap items-center gap-2">
         {allowed.projects.length > 4 && (
           <div className="relative w-full md:max-w-xs md:flex-1">

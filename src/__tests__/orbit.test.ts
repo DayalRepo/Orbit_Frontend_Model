@@ -3,7 +3,7 @@ import { applyPlatformClasses, getPlatform } from '@/platform/runtime'
 import { getPlatformIconSpec } from '@/components/ui/Icon'
 import { AVATAR_PX } from '@/components/ui/display'
 import { handleHardwareBack, registerBackHandler } from '@/platform/backButton'
-import { createSeed } from '@/data/seed'
+import { createSeed } from '../../backend/seeds/fixtures/seed'
 import { createEmptyDB } from '@/data/empty'
 import { ACTIVE_SITE_ROLES, DEFERRED_ROLES, isRoleActive } from '@/config/roles'
 import { buildScope } from '@/utils/scope'
@@ -14,6 +14,8 @@ import { reassignInspection } from '@/store/build'
 import { enqueueMutation, flushMutations, getPendingMutations } from '@/services/syncQueue'
 import { useOrbit } from '@/store/useOrbitStore'
 import { normalizePhoneE164, SEED_DEMO_OTP, useAuth } from '@/store/auth'
+import { buildIndex, cellOf, currentOf } from '@/features/build/model'
+import { sanitizeMobileInput } from '@/features/auth/LoginPage'
 
 describe('Orbit platform, auth, workflows & production readiness', () => {
   beforeEach(() => {
@@ -232,10 +234,24 @@ describe('Orbit platform, auth, workflows & production readiness', () => {
     expect(empty.boq.length).toBe(0)
     expect(empty.company.name).toBe('Orbit')
 
-    // 2. Phase 1 active site roles vs deferred roles
-    expect(ACTIVE_SITE_ROLES).toEqual(['executive', 'project_lead', 'project_manager', 'qc', 'safety', 'site_engineer', 'stores'])
+    // 2. Active site roles + Super-Admin vs deferred roles
+    expect(ACTIVE_SITE_ROLES).toEqual(['super_admin', 'executive', 'project_lead', 'project_manager', 'qc', 'safety', 'site_engineer', 'stores'])
     for (const r of ACTIVE_SITE_ROLES) expect(isRoleActive(r)).toBe(true)
     for (const r of DEFERRED_ROLES) expect(isRoleActive(r)).toBe(false)
+
+    // 2b. Defensive build model resilience (never crashes with undefined.id even if stage_defs is empty/partial)
+    const emptyStagesDb = createSeed()
+    emptyStagesDb.sequences['p-meadows'] = []
+    const brokenIx = buildIndex(emptyStagesDb, 'p-meadows')
+    const sampleUnit = brokenIx.units[0]!
+    expect(cellOf(brokenIx, sampleUnit, -1)).toEqual({ state: 'todo' })
+    expect(cellOf(brokenIx, sampleUnit, 99)).toEqual({ state: 'todo' })
+    expect(currentOf(brokenIx, sampleUnit)).toBeUndefined()
+
+    // 2c. Strict 10-digit mobile sanitizer & smart paste
+    expect(sanitizeMobileInput('+91 90000 00001', '+91', 10)).toBe('9000000001')
+    expect(sanitizeMobileInput('09848012345', '+91', 10)).toBe('9848012345')
+    expect(sanitizeMobileInput('98480-12345-999abc', '+91', 10)).toBe('9848012345')
 
     // Deferred role login is blocked
     const db = createSeed()
@@ -300,5 +316,14 @@ describe('Orbit platform, auth, workflows & production readiness', () => {
       reassignInspection(db, 'u-anitha', waitingInsp.id, nextInspector)
       expect(waitingInsp.inspectorId).toBe(nextInspector)
     }
+  })
+
+  it('initializes resetStore to a clean empty DB with zero local demo records', () => {
+    useOrbit.getState().resetStore()
+    const fresh = useOrbit.getState().db
+    expect(fresh.users).toEqual([])
+    expect(fresh.projects).toEqual([])
+    expect(fresh.tasks).toEqual([])
+    expect(fresh.boq).toEqual([])
   })
 })

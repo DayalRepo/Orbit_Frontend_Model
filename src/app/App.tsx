@@ -1,11 +1,13 @@
 import { lazy, Suspense, type ReactNode } from 'react'
 import { createBrowserRouter, Navigate, RouterProvider } from 'react-router-dom'
 import { AppShell } from '@/components/layout/AppShell'
+import { RouteErrorBoundary } from '@/components/ui/ErrorBoundary'
 import { AuthGate } from '@/features/auth/AuthGate'
 import { HomePage } from '@/features/home/HomePage'
 
 const AskPage = lazy(() => import('@/features/ask-orbit/AskPage').then((m) => ({ default: m.AskPage })))
 const AdminPage = lazy(() => import('@/features/admin/AdminPage').then((m) => ({ default: m.AdminPage })))
+const SuperAdminPage = lazy(() => import('@/features/admin/SuperAdminPage').then((m) => ({ default: m.SuperAdminPage })))
 const ChatPage = lazy(() => import('@/features/chat/ChatPage').then((m) => ({ default: m.ChatPage })))
 const ProjectsPage = lazy(() => import('@/features/projects/ProjectsPage').then((m) => ({ default: m.ProjectsPage })))
 const ProjectWorkspace = lazy(() => import('@/features/projects/ProjectWorkspace').then((m) => ({ default: m.ProjectWorkspace })))
@@ -25,10 +27,12 @@ const router = createBrowserRouter([
         <AppShell />
       </AuthGate>
     ),
+    errorElement: <RouteErrorBoundary />,
     children: [
       { index: true, element: <Navigate to="/home" replace /> },
       { path: 'home', element: <HomePage /> },
       { path: 'admin', element: opening(<AdminPage />) },
+      { path: 'super-admin', element: opening(<SuperAdminPage />) },
       { path: 'projects', element: opening(<ProjectsPage />) },
       { path: 'projects/:projectId', element: opening(<ProjectWorkspace />) },
       { path: 'projects/:projectId/units/:unitId', element: opening(<UnitPage />) },

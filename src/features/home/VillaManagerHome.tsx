@@ -8,7 +8,7 @@ import { BuildOverview } from '@/features/build/BuildOverview'
 import { useBuildNumbers } from '@/features/build/ProgressSection'
 import { InspectionRow } from '@/features/build/QualitySection'
 import { EngineersTable, planCounts } from '@/features/build/WeekPlanSection'
-import { hoursSince, openInspection, thisWeekPlan, useBuildIndex } from '@/features/build/model'
+import { openInspection, thisWeekPlan, useBuildIndex } from '@/features/build/model'
 import { ProjectRow } from '@/features/projects/ProjectRow'
 import { hasStore } from '@/features/projects/sections'
 import { openStoreForm } from '@/features/stores/ui'
@@ -16,16 +16,14 @@ import { SiteHeadcountCard } from '@/features/labour/HeadcountCard'
 import { MaterialUseCard } from '@/features/stores/MaterialUseSection'
 import { fmtQty, itemStats } from '@/store/stores'
 import { todayIST } from '@/data/clock'
-import { dueLabel, fmtDate, num } from '@/utils/format'
+import { dueLabel } from '@/utils/format'
 import { can } from '@/utils/permissions'
 import type { Scope } from '@/utils/scope'
 import { isCriticalBlocker, myWork, rank, toWorkItems } from '@/utils/work-items'
 import type { Project } from '@/types'
-import { DaySummary } from './DaySummary'
+import { OrbitSummary } from './DaySummary'
 import { AgendaRow } from './shared'
 import { WeeklyReportSheet } from './WeeklyReport'
-
-const plural = (n: number, one: string, many = `${one}s`) => `${num(n)} ${n === 1 ? one : many}`
 
 function ActionRow({ icon, title, detail, action }: { icon: React.ReactNode; title: string; detail: string; action: React.ReactNode }) {
   return (
@@ -63,49 +61,22 @@ export function VillaManagerHome({ scope, project }: { scope: Scope; project: Pr
     return { engineer: db.users.find((u) => u.id === id)!, plan, c: planCounts(ix, plan) }
   })
   const noPlan = weeks.filter((w) => !w.plan)
-  const planned = weeks.reduce((s, w) => s + w.c.total, 0)
-  const approved = weeks.reduce((s, w) => s + w.c.done, 0)
 
   // What only the PM can move: indents to turn into orders, deliveries running late
   const store = hasStore(db, project.id)
   const indents = store ? db.indents.filter((i) => i.projectId === project.id && i.status === 'pending').sort((a, b) => a.neededBy.localeCompare(b.neededBy)) : []
   const short = useMemo(() => (store ? db.boq.filter((b) => b.projectId === project.id).map((b) => itemStats(db, b)).filter((s) => s.short > 0) : []), [db, project.id, store])
   const latePOs = db.storePOs.filter((p) => p.projectId === project.id && (p.status === 'approved' || p.status === 'part_received') && p.deliveryBy < today)
-  const slowQC = n.waiting.filter((i) => hoursSince(i.requestedAt) >= 24)
   const orders = can(user, 'stores.order')
   // A major fault raised to an NCR needs the manager's decision, not just the engineer's fix
   const ncrs = ix.inspections.filter((i) => i.observations.some((o) => o.ncrCode && o.status !== 'closed'))
 
   const needs = mine.length + ncrs.length + (orders ? indents.length : 0) + noPlan.length
 
-  // Each count links to where it can be dealt with
-  type Piece = string | { text: string; tone: 'tint' | 'alert' | 'quiet'; to: string }
-  const asks = ([
-    mine.length ? [{ text: plural(mine.length, 'item'), tone: 'tint', to: '/work' }] : [],
-    ncrs.length ? [{ text: plural(ncrs.length, 'NCR'), tone: 'alert', to: '/work' }, ' to decide'] : [],
-    orders && indents.length ? [{ text: plural(indents.length, 'indent'), tone: 'tint', to: `${base}/stores?view=indents` }, ' to order'] : [],
-    noPlan.length ? [{ text: plural(noPlan.length, 'engineer'), tone: 'alert', to: `${base}/plan` }, ' with no plan'] : [],
-  ] as Piece[][]).filter((a) => a.length)
-  const askList: Piece[] = asks.flatMap((a, i) => [...(i === 0 ? [] : [i === asks.length - 1 ? ' and ' : ', ']), ...a])
-  const weekLine = `${num(approved)} of ${num(planned)} jobs in this week's plans are approved by QC.`
-  const finish = project.status === 'delayed' ? 'late' : project.status === 'at_risk' ? 'may be late' : 'on time'
-
-  const sentences = [
-    needs ? ['Waiting for you: ', ...askList, `. ${weekLine}`] : [`Nothing is waiting for you. ${weekLine}`],
-    [
-      ...(n.overdue.length ? [{ text: plural(n.overdue.length, 'villa'), tone: 'alert', to: `${base}/quality?tab=rework` }, ` ${n.overdue.length === 1 ? 'has' : 'have'} rework past the fix date. `] : ['No rework is past its fix date. ']),
-      ...(slowQC.length ? [{ text: plural(slowQC.length, 'inspection'), tone: 'alert', to: `${base}/quality` }, ' waited more than a day for QC.'] : ['QC is keeping up.']),
-    ],
-    [
-      ...(short.length ? [{ text: plural(short.length, 'material'), tone: 'alert', to: `${base}/stores` }, ` ${short.length === 1 ? 'is' : 'are'} short for what site asked. `] : ['The store has what site asked for. ']),
-      ...(latePOs.length ? [{ text: plural(latePOs.length, 'order'), tone: 'alert', to: `${base}/stores?view=orders` }, ` ${latePOs.length === 1 ? 'is' : 'are'} late.`] : []),
-    ],
-    [{ text: project.shortName, tone: 'quiet', to: base }, ` is ${project.progress}% done and ${finish}, likely finish ${fmtDate(project.plan.likelyFinish)}.`],
-  ] as Piece[][]
-
   return (
     <div className="mx-auto flex w-full max-w-[820px] flex-col gap-7 px-4 py-4 md:px-8 md:py-8">
-      <div data-tour="pm-summary"><DaySummary sentences={sentences} /></div>
+      <h1 className="sr-only">Project Manager Home</h1>
+      <div data-tour="pm-summary"><OrbitSummary projectId={project.id} /></div>
 
       <Section
         tour="pm-needs"

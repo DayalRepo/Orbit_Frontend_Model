@@ -20,7 +20,7 @@ export function normalizePhoneE164(raw: string): string | null {
 }
 
 export function roleToPersona(role: RoleKey): PersonaId {
-  if (role === 'executive' || role === 'procurement' || role === 'commercial') return 'executive'
+  if (role === 'super_admin' || role === 'executive' || role === 'procurement' || role === 'commercial') return 'executive'
   if (role === 'project_lead') return 'project_lead'
   if (role === 'project_manager' || role === 'package_manager') return 'project_manager'
   if (role === 'qc' || role === 'survey') return 'qc'
@@ -141,7 +141,16 @@ export const useAuth = create<AuthState>()(
             const res = await apiRequest<{
               accessToken: string
               refreshToken: string
-              user: { id: string; role: RoleKey; phoneE164: string }
+              user: {
+                id: string
+                name?: string
+                initials?: string
+                title?: string
+                role: RoleKey
+                department?: string
+                phoneE164: string
+                projectIds?: string[]
+              }
             }>('/v1/auth/verify-otp', {
               method: 'POST',
               skipAuth: true,
@@ -156,7 +165,17 @@ export const useAuth = create<AuthState>()(
             await setRefreshToken(res.refreshToken)
 
             const orbit = useOrbit.getState()
-            const matched = orbit.db.users.find((u) => u.id === res.user.id) ?? orbit.db.users[0]
+            const matched: User =
+              orbit.db.users.find((u) => u.id === res.user.id) ?? {
+                id: res.user.id,
+                name: res.user.name || 'Orbit Member',
+                initials: res.user.initials || 'OR',
+                title: res.user.title || 'Team Member',
+                role: res.user.role,
+                department: res.user.department || 'Operations',
+                projectIds: res.user.projectIds ?? [],
+                phoneE164: res.user.phoneE164,
+              }
             orbit.switchPersona(roleToPersona(res.user.role))
             orbit.setActiveUserId(res.user.id)
             set({

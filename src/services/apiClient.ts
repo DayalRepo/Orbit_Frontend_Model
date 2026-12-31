@@ -100,7 +100,11 @@ export async function apiRequest<T>(
   const token = skipAuth ? null : await getAuthToken()
   const bookmark = await getBookmark()
   const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, timeoutMs)
 
   try {
     const isFormData = typeof FormData !== 'undefined' && rest.body instanceof FormData
@@ -140,8 +144,147 @@ export async function apiRequest<T>(
     }
 
     return (await res.json()) as T
+  } catch (err) {
+    if (timedOut) {
+      throw new ApiError('The server took too long to respond. Please try again.', 408, 'TIMEOUT')
+    }
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new ApiError('Request cancelled.', 0, 'ABORTED')
+    }
+    throw err
   } finally {
     clearTimeout(timer)
+  }
+}
+
+export async function apiStreamSse(
+  path: string,
+  body: Record<string, unknown>,
+  handlers: {
+    onEvent: (event: string, data: Record<string, unknown>) => void
+    signal?: AbortSignal
+    timeoutMs?: number
+    _retried?: boolean
+  },
+): Promise<void> {
+  if (env.dataMode === 'local' || !env.apiBaseUrl) {
+    throw new ApiError('Orbit AI requires an active connection to Orbit Cloud.', 0, 'OFFLINE')
+  }
+
+  const token = await getAuthToken()
+  const bookmark = await getBookmark()
+  const controller = new AbortController()
+  let timedOut = false
+  let userCancelled = false
+
+  const onExternalAbort = () => {
+    userCancelled = true
+    controller.abort()
+  }
+  if (handlers.signal) {
+    if (handlers.signal.aborted) {
+      userCancelled = true
+      controller.abort()
+    } else {
+      handlers.signal.addEventListener('abort', onExternalAbort, { once: true })
+    }
+  }
+
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, handlers.timeoutMs ?? 90_000)
+
+  try {
+    const res = await fetch(`${env.apiBaseUrl.replace(/\/$/, '')}${path}`, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...(bookmark ? { 'X-Orbit-Bookmark': bookmark } : {}),
+      },
+      body: JSON.stringify(body),
+    })
+
+    if (res.status === 401 && !handlers._retried) {
+      const refreshed = await tryRefreshAccessToken()
+      if (refreshed) {
+        return apiStreamSse(path, body, { ...handlers, _retried: true })
+      }
+    }
+
+    if (!res.ok) {
+      const text = await res.text().catch(() => '')
+      let message = 'Unable to reach Orbit AI right now.'
+      let code: string | undefined
+      try {
+        const parsed = JSON.parse(text) as { error?: string; code?: string }
+        if (parsed.error) message = parsed.error
+        if (parsed.code) code = parsed.code
+      } catch {
+        /* ignore */
+      }
+      throw new ApiError(message, res.status, code)
+    }
+
+    if (!res.body) {
+      const data = (await res.json()) as Record<string, unknown>
+      handlers.onEvent('done', data)
+      return
+    }
+
+    const reader = res.body.getReader()
+    const decoder = new TextDecoder('utf-8')
+    let buffer = ''
+    let currentEvent = 'message'
+
+    const dispatch = (rawData: string) => {
+      if (!rawData || rawData === '[DONE]') return
+      try {
+        const parsed = JSON.parse(rawData) as Record<string, unknown>
+        handlers.onEvent(currentEvent, parsed)
+      } catch {
+        /* ignore malformed chunk */
+      }
+    }
+
+    while (true) {
+      const { value, done } = await reader.read()
+      if (done) break
+      buffer += decoder.decode(value, { stream: true })
+      const lines = buffer.split('\n')
+      buffer = lines.pop() ?? ''
+      for (const rawLine of lines) {
+        const line = rawLine.trim()
+        if (line === '') {
+          currentEvent = 'message'
+        } else if (line.startsWith('event:')) {
+          currentEvent = line.slice(6).trim()
+        } else if (line.startsWith('data:')) {
+          dispatch(line.slice(5).trim())
+        }
+      }
+    }
+
+    if (buffer.trim().startsWith('data:')) {
+      dispatch(buffer.trim().slice(5).trim())
+    }
+  } catch (err) {
+    if (userCancelled) {
+      throw new ApiError('Stopped.', 0, 'ABORTED')
+    }
+    if (timedOut) {
+      throw new ApiError('Orbit AI timed out. Please try again or switch to Fast mode.', 408, 'TIMEOUT')
+    }
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new ApiError('Stopped.', 0, 'ABORTED')
+    }
+    throw err
+  } finally {
+    clearTimeout(timer)
+    handlers.signal?.removeEventListener('abort', onExternalAbort)
   }
 }
 

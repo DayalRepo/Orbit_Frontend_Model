@@ -1,5 +1,5 @@
 import { useMemo } from 'react'
-import { ChartNoAxesCombined, FileBadge2, FolderKanban, HardHat, House, LayoutDashboard, ListChecks, MessageSquare, ShieldAlert, Warehouse, type LucideIcon } from 'lucide-react'
+import { Building2, ChartNoAxesCombined, FileBadge2, FolderKanban, HardHat, House, LayoutDashboard, ListChecks, MessageSquare, ShieldAlert, Sparkles, Warehouse, type LucideIcon } from 'lucide-react'
 import { projectSections, type SectionKey } from '@/features/projects/sections'
 import { isSiteBound, worksOnOneProject } from '@/utils/permissions'
 import { useScope } from '@/utils/scope'
@@ -81,6 +81,12 @@ export function useRoleNav(): {
       count: s.count,
       strong: (s.value === 'quality' || s.value === 'stores' || s.value === 'labour') && !!s.count && isSiteBound(user),
     }))
+
+    if (user.role === 'super_admin') {
+      const superNav: NavItem = { to: '/super-admin', label: 'Onboarding', icon: Building2, key: 'S' }
+      const aiNav: NavItem = { to: '/ask', label: 'Orbit AI', icon: Sparkles, key: 'A' }
+      return { items: [superNav, aiNav], phone: [superNav, aiNav], site: undefined, sections: [], siteBound: false }
+    }
 
     if (user.role === 'safety') {
       const safetyProjectId = selected?.id ?? allowed.projects[0]?.id ?? user.projectIds[0] ?? 'p-meadows'

@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react'
 import { Plus, X } from 'lucide-react'
 import { Button, Field, Input, Stepper, Textarea } from '@/components/ui/controls'
 import { Sheet } from '@/components/ui/overlays'
-import { teamsOf } from '@/data/headcount'
+import { teamsOf } from '@/utils/siteHelpers'
 import { todayIST } from '@/data/clock'
 import { act } from '@/store/build'
 import { contractorTotal, headcountTotal, saveHeadcount } from '@/store/flow'
@@ -43,10 +43,25 @@ export function HeadcountSheet({ projectId, onClose }: { projectId: ID; onClose:
   const previous = lastCount(db, projectId, user.id, today)
   const live = useMemo(() => liveContractors(db, projectId, user.id), [db, projectId, user.id])
 
+  const orgDiscipline = (cid: ID) => db.orgs.find((o) => o.id === cid)?.discipline
   const [draft, setDraft] = useState<Draft>(() => {
     const from = existing ?? previous
-    const base: Draft = from ? from.contractors.map((c) => ({ contractorId: c.contractorId, teams: teamsOf(c.contractorId).map((team) => ({ team, count: c.teams.find((t) => t.team === team)?.count ?? 0 })).concat(c.teams.filter((t) => !teamsOf(c.contractorId).includes(t.team))) })) : []
-    for (const c of live) if (!base.some((x) => x.contractorId === c)) base.push({ contractorId: c, teams: teamsOf(c).map((team) => ({ team, count: 0 })) })
+    const base: Draft = from
+      ? from.contractors.map((c) => {
+          const defaults = teamsOf(c.contractorId, orgDiscipline(c.contractorId))
+          return {
+            contractorId: c.contractorId,
+            teams: defaults
+              .map((team) => ({ team, count: c.teams.find((t) => t.team === team)?.count ?? 0 }))
+              .concat(c.teams.filter((t) => !defaults.includes(t.team))),
+          }
+        })
+      : []
+    for (const c of live) {
+      if (!base.some((x) => x.contractorId === c)) {
+        base.push({ contractorId: c, teams: teamsOf(c, orgDiscipline(c)).map((team) => ({ team, count: 0 })) })
+      }
+    }
     return base
   })
   const [note, setNote] = useState(existing?.note ?? '')

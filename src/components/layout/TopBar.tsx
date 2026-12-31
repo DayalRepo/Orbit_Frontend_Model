@@ -12,7 +12,16 @@ import { useCreateActions } from './create'
 import { ProjectSelector } from './ProjectSelector'
 import { useBadges } from './nav'
 
-const PAGE: Record<string, string> = { home: 'Home', work: 'Work', insights: 'Insights', chat: 'Chat', ask: 'Ask Orbit', projects: 'Projects' }
+const PAGE: Record<string, string> = {
+  home: 'Home',
+  work: 'Work',
+  insights: 'Insights',
+  chat: 'Chat',
+  ask: 'Ask Orbit AI',
+  projects: 'Projects',
+  admin: 'Team & Organizations',
+  'super-admin': 'Super-Admin Onboarding',
+}
 
 function Sep() {
   return <span className="select-none px-0.5 text-ink-3" aria-hidden>/</span>

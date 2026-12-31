@@ -5,6 +5,7 @@ import type { RoleKey } from '../types'
  * Remaining roles are preserved in D1 for Phase 2 (see docs/ROLES_ROADMAP.md).
  */
 export const ACTIVE_SITE_ROLES: readonly RoleKey[] = [
+  'super_admin',
   'executive',
   'project_lead',
   'project_manager',
@@ -27,4 +28,8 @@ const ACTIVE_SET = new Set<string>(ACTIVE_SITE_ROLES)
 
 export function isRoleActive(role: string): boolean {
   return ACTIVE_SET.has(role)
+}
+
+export function isSuperAdmin(role: string): boolean {
+  return role === 'super_admin'
 }

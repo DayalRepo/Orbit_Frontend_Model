@@ -42,14 +42,25 @@ export async function loadAuthUser(db: D1Database, userId: string): Promise<Auth
 
   if (!row) return null
 
-  const assignments = await db
-    .prepare(`SELECT project_id, tower_ids_json FROM user_project_assignments WHERE user_id = ?`)
-    .bind(userId)
-    .all<{ project_id: string; tower_ids_json: string | null }>()
+  const [companyRow, companyProjects, assignments] = await Promise.all([
+    db.prepare(`SELECT name FROM companies WHERE id = ? LIMIT 1`).bind(row.company_id).first<{ name: string }>(),
+    db
+      .prepare(`SELECT id FROM projects WHERE company_id = ? AND deleted_at IS NULL`)
+      .bind(row.company_id)
+      .all<{ id: string }>(),
+    db
+      .prepare(`SELECT project_id, tower_ids_json FROM user_project_assignments WHERE user_id = ?`)
+      .bind(userId)
+      .all<{ project_id: string; tower_ids_json: string | null }>(),
+  ])
 
+  const companyProjectIds = companyProjects.results.map((p) => p.id)
+  const companyProjectSet = new Set(companyProjectIds)
   const projectIds: string[] = []
   const towerIds: string[] = []
   for (const a of assignments.results) {
+    // Only honor assignments to projects owned by the user's own organization
+    if (!companyProjectSet.has(a.project_id)) continue
     projectIds.push(a.project_id)
     if (a.tower_ids_json) {
       try {
@@ -64,6 +75,7 @@ export async function loadAuthUser(db: D1Database, userId: string): Promise<Auth
   return {
     id: row.id,
     companyId: row.company_id,
+    companyName: companyRow?.name,
     orgId: row.org_id,
     name: row.name,
     initials: row.initials,
@@ -77,6 +89,7 @@ export async function loadAuthUser(db: D1Database, userId: string): Promise<Auth
     avatarUrl: row.avatar_url ?? null,
     isDemoAccount: row.is_demo_account === 1,
     projectIds,
+    companyProjectIds,
     towerIds,
     canSeeFinance: canSeeFinance(row.role),
   }

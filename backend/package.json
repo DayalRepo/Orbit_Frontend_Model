@@ -17,6 +17,8 @@
     "seed:apply:remote": "tsx scripts/apply-seed.ts --remote",
     "media:upload:local": "tsx scripts/upload-media.ts",
     "media:upload:remote": "tsx scripts/upload-media.ts --remote",
+    "r2:activate": "node scripts/enable-r2-and-sync.mjs",
+    "secret:gemini": "wrangler secret put GEMINI_API_KEY --name orbit-api",
     "test:docker": "vitest run tests/docker.integration.test.ts",
     "deploy": "cf deploy"
   },

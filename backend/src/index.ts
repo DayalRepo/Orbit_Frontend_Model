@@ -16,6 +16,9 @@ import { buildRoutes } from './routes/build'
 import { storesRoutes } from './routes/stores'
 import { safetyRoutes } from './routes/safety'
 import { notificationsRoutes } from './routes/notifications'
+import { superAdminRoutes } from './routes/superAdmin'
+import { aiRoutes } from './routes/ai'
+import { summaryRoutes } from './routes/summary'
 import { bumpSyncVersion } from './lib/syncVersion'
 
 const app = new Hono<HonoAppEnv>()
@@ -60,7 +63,9 @@ app.use('*', async (c, next) => {
     ['POST', 'PATCH', 'PUT', 'DELETE'].includes(c.req.method) &&
     c.res.status >= 200 &&
     c.res.status < 300 &&
-    !c.req.path.startsWith('/v1/auth/')
+    !c.req.path.startsWith('/v1/auth/') &&
+    !c.req.path.startsWith('/v1/ai/') &&
+    !c.req.path.startsWith('/v1/summary/')
   ) {
     const auth = c.get('auth')
     if (auth?.companyId) {
@@ -115,6 +120,12 @@ app.get('/', (c) =>
       notifications: '/v1/notifications/*',
       sync: 'POST /v1/sync/mutations',
       adminUsers: '/v1/admin/users',
+      superAdmin: '/v1/super-admin/*',
+      aiAsk: 'POST /v1/ai/ask',
+      aiStream: 'POST /v1/ai/ask/stream',
+      aiSessions: '/v1/ai/sessions',
+      summaryDaily: 'GET /v1/summary/daily',
+      summaryAiBrief: 'POST /v1/summary/ai-brief',
     },
   }),
 )
@@ -133,6 +144,9 @@ app.route('/v1/media', mediaRoutes)
 app.route('/v1/chat', chatRoutes)
 app.route('/v1/notifications', notificationsRoutes)
 app.route('/v1/sync', syncRoutes)
+app.route('/v1/super-admin', superAdminRoutes)
+app.route('/v1/ai', aiRoutes)
+app.route('/v1/summary', summaryRoutes)
 
 app.notFound((c) => c.json({ error: 'Endpoint not found', code: 'NOT_FOUND' }, 404))
 

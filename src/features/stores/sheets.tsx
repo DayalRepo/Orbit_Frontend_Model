@@ -8,7 +8,7 @@ import { createReturn } from '@/store/flow'
 import { createStorePO, fmtQty, importRealX, issueAgainst, itemStats, raiseIndent, raiseRequest, receiveGoods, receivedAgainst, unitUse, type RealXRow } from '@/store/stores'
 import { toast } from '@/store/ui'
 import { addDays, todayIST } from '@/data/clock'
-import { vendorFor } from '@/data/stores'
+import { vendorFor } from '@/utils/siteHelpers'
 import { cn, inr, num } from '@/utils/format'
 import { useScope } from '@/utils/scope'
 import { useOrbit } from '@/store/useOrbitStore'
@@ -219,7 +219,7 @@ export function POSheet({ projectId, indentIds, onClose }: { projectId: ID; inde
     return [...m.entries()].map(([itemId, qty]) => ({ item: db.boq.find((b) => b.id === itemId)!, qty }))
   }, [indents, db.boq])
   const vendors = db.orgs.filter((o) => o.type === 'vendor')
-  const [vendor, setVendor] = useState<ID>((lines[0] && vendorFor(lines[0].item)) ?? vendors[0]?.id)
+  const [vendor, setVendor] = useState<ID>((lines[0] && vendorFor(lines[0].item, vendors)) ?? vendors[0]?.id)
   const [rates, setRates] = useState<Record<ID, string>>(() => Object.fromEntries(lines.map((l) => [l.item.id, String(l.item.rate)])))
   const [deliveryBy, setDeliveryBy] = useState(indents[0]?.neededBy ?? addDays(todayIST(), 3))
   if (!lines.length) return null

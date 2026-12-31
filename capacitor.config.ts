@@ -34,9 +34,12 @@ const config: CapacitorConfig = {
       style: 'LIGHT',
       backgroundColor: '#F7F6F3',
     },
+    SystemBars: {
+      insetsHandling: 'disable',
+    },
     Keyboard: {
       resize: 'native',
-      resizeOnFullScreen: true,
+      autoBackdropColor: 'dom',
     },
   },
 }

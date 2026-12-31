@@ -230,6 +230,7 @@ export async function hydrateFromBackend(): Promise<boolean> {
               sold: Number(p.homes_sold || 0),
             },
             safeDays: Number(p.safe_days || 0),
+            photoUrl: p.photo_key ? String(p.photo_key) : undefined,
           }
         })
       }

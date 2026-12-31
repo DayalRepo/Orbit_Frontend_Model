@@ -1,6 +1,6 @@
 import type { Project } from '@/types'
 import { cn } from '@/utils/format'
-import { projectImage, projectImagePosition } from '@/data/stock'
+import { projectImage, projectImagePosition } from '@/utils/siteHelpers'
 
 /**
  * A small line elevation drawn from the project's real form. It identifies the
@@ -9,11 +9,11 @@ import { projectImage, projectImagePosition } from '@/data/stock'
 export function ArchMark({ project, size = 36, className }: { project?: Project; size?: number; className?: string }) {
   if (project) return (
     <img
-      src={projectImage(project.id)}
+      src={projectImage(project)}
       alt=""
       loading="lazy"
       className={cn('shrink-0 rounded-control object-cover shadow-[inset_0_0_0_1px_var(--color-line)]', className)}
-      style={{ width: size, height: size, objectPosition: projectImagePosition(project.id) }}
+      style={{ width: size, height: size, objectPosition: projectImagePosition() }}
     />
   )
   return (

@@ -96,8 +96,14 @@ adminRoutes.get('/users', async (c) => {
     .all<Record<string, unknown>>()
 
   const assignments = await c.env.DB.prepare(
-    `SELECT user_id, project_id, tower_ids_json FROM user_project_assignments`,
-  ).all<{ user_id: string; project_id: string; tower_ids_json: string | null }>()
+    `SELECT upa.user_id, upa.project_id, upa.tower_ids_json
+     FROM user_project_assignments upa
+     INNER JOIN users u ON u.id = upa.user_id
+     INNER JOIN projects p ON p.id = upa.project_id
+     WHERE u.company_id = ? AND p.company_id = ?`,
+  )
+    .bind(actor.companyId, actor.companyId)
+    .all<{ user_id: string; project_id: string; tower_ids_json: string | null }>()
 
   const byUser = new Map<string, { projectIds: string[]; towerIds: string[] }>()
   for (const a of assignments.results) {
@@ -175,6 +181,14 @@ adminRoutes.post('/users', async (c) => {
     return c.json({ error: 'A user with this mobile number already exists.', code: 'PHONE_EXISTS' }, 409)
   }
 
+  // Verify all assigned projects belong to actor's organization
+  if (parsed.data.projectIds.length > 0) {
+    const allowedSet = new Set(actor.companyProjectIds ?? [])
+    if (allowedSet.size > 0 && parsed.data.projectIds.some((pid) => !allowedSet.has(pid))) {
+      return c.json({ error: 'Cannot assign user to a project outside your organization.', code: 'FORBIDDEN' }, 403)
+    }
+  }
+
   const id = `u-${crypto.randomUUID().slice(0, 8)}`
   const initials = makeInitials(parsed.data.name)
   const isDemo = actor.role === 'executive' && parsed.data.isDemoAccount ? 1 : 0
@@ -230,8 +244,10 @@ adminRoutes.patch('/users/:id', async (c) => {
   }
 
   const targetId = c.req.param('id')
-  const existing = await c.env.DB.prepare(`SELECT * FROM users WHERE id = ? AND deleted_at IS NULL`)
-    .bind(targetId)
+  const existing = await c.env.DB.prepare(
+    `SELECT * FROM users WHERE id = ? AND company_id = ? AND deleted_at IS NULL`,
+  )
+    .bind(targetId, actor.companyId)
     .first<Record<string, unknown>>()
   if (!existing) {
     return c.json({ error: 'User not found', code: 'NOT_FOUND' }, 404)
@@ -295,6 +311,10 @@ adminRoutes.patch('/users/:id', async (c) => {
   ]
 
   if (data.projectIds) {
+    const allowedSet = new Set(actor.companyProjectIds ?? [])
+    if (allowedSet.size > 0 && data.projectIds.some((pid) => !allowedSet.has(pid))) {
+      return c.json({ error: 'Cannot assign user to a project outside your organization.', code: 'FORBIDDEN' }, 403)
+    }
     stmts.push(c.env.DB.prepare(`DELETE FROM user_project_assignments WHERE user_id = ?`).bind(targetId))
     const towersJson = data.towerIds?.length ? JSON.stringify(data.towerIds) : null
     for (const pid of data.projectIds) {
@@ -334,8 +354,10 @@ adminRoutes.delete('/users/:id', async (c) => {
     return c.json({ error: 'You cannot delete your own account.', code: 'SELF_DELETE' }, 400)
   }
 
-  const existing = await c.env.DB.prepare(`SELECT id, role, phone_e164 FROM users WHERE id = ? AND deleted_at IS NULL`)
-    .bind(targetId)
+  const existing = await c.env.DB.prepare(
+    `SELECT id, role, phone_e164 FROM users WHERE id = ? AND company_id = ? AND deleted_at IS NULL`,
+  )
+    .bind(targetId, actor.companyId)
     .first<{ id: string; role: RoleKey; phone_e164: string }>()
   if (!existing) {
     return c.json({ error: 'User not found', code: 'NOT_FOUND' }, 404)
@@ -437,8 +459,10 @@ adminRoutes.patch('/orgs/:id', async (c) => {
     return c.json({ error: 'Forbidden', code: 'FORBIDDEN' }, 403)
   }
   const id = c.req.param('id')
-  const existing = await c.env.DB.prepare(`SELECT * FROM organizations WHERE id = ? AND deleted_at IS NULL`)
-    .bind(id)
+  const existing = await c.env.DB.prepare(
+    `SELECT * FROM organizations WHERE id = ? AND company_id = ? AND deleted_at IS NULL`,
+  )
+    .bind(id, actor.companyId)
     .first<Record<string, unknown>>()
   if (!existing) return c.json({ error: 'Organization not found', code: 'NOT_FOUND' }, 404)
 
@@ -491,9 +515,9 @@ adminRoutes.delete('/orgs/:id', async (c) => {
   }
   const id = c.req.param('id')
   await c.env.DB.prepare(
-    `UPDATE organizations SET is_active = 0, deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ?`,
+    `UPDATE organizations SET is_active = 0, deleted_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE id = ? AND company_id = ?`,
   )
-    .bind(id)
+    .bind(id, actor.companyId)
     .run()
   await writeAuditLog(c.env.DB, {
     actorId: actor.id,

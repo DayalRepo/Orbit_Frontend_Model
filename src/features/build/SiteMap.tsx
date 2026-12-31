@@ -51,7 +51,7 @@ const Tile = memo(function Tile({ ix, u, label, faded, focused, dense, onOpen, w
   const stage = cur ? ix.stages[cur.index] : undefined
   // A floor with nothing on it yet is still only drawn on paper
   const unbuilt = u.floor !== undefined && u.doneThrough === 0 && (state === 'next' || state === 'todo')
-  const pct = Math.round((u.doneThrough / ix.stages.length) * 100)
+  const pct = ix.stages.length > 0 ? Math.min(100, Math.round((u.doneThrough / ix.stages.length) * 100)) : 0
   const text = `${u.name}: ${stage ? `${stage.name}, ${LABEL[state].toLowerCase()}` : LABEL.handed}. ${u.doneThrough} of ${ix.stages.length} stages approved.`
   return (
     <button

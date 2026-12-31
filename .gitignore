@@ -1,9 +1,20 @@
 # Dependencies & web build
 node_modules/
 dist/
+backend/.cloudflare/
+backend/.wrangler/
+.cloudflare/
+.wrangler/
 *.local
 .env
-.env.*.local
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+*.secret
+*.secrets
+*.pem
+*.key
 *.tsbuildinfo
 .DS_Store
 

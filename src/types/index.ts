@@ -6,6 +6,7 @@ export type ISOTime = string
 
 export type PersonaId = 'executive' | 'project_lead' | 'project_manager' | 'site_engineer' | 'qc' | 'safety' | 'stores'
 export type RoleKey =
+  | 'super_admin'
   | 'executive'
   | 'project_lead'
   | 'project_manager'
@@ -128,6 +129,8 @@ export interface Project {
   homes: { total: number; sold: number }
   /** Days since the last accident that stopped work */
   safeDays: number
+  /** Project cover photo URL/key hydrated from Cloudflare D1/R2 */
+  photoUrl?: string
 }
 
 export type WorkPackageStatus = 'on_track' | 'at_risk' | 'blocked' | 'delayed' | 'not_started'

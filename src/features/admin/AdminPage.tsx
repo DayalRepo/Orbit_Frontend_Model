@@ -6,6 +6,7 @@ import { Sheet } from '@/components/ui/overlays'
 import { useOrbit } from '@/store/useOrbitStore'
 import { useScope } from '@/utils/scope'
 import { normalizePhoneE164 } from '@/store/auth'
+import { sanitizeMobileInput } from '@/features/auth/LoginPage'
 import { toast } from '@/store/ui'
 import type { OrgType, Organisation, RoleKey, User } from '@/types'
 
@@ -302,7 +303,10 @@ function UserFormSheet({
   }) => void
 }) {
   const [name, setName] = useState(initial?.name ?? '')
-  const [phone, setPhone] = useState(initial?.phoneE164 || initial?.phone || '+91')
+  const [countryCode, setCountryCode] = useState('+91')
+  const [phoneDigits, setPhoneDigits] = useState(() =>
+    sanitizeMobileInput(initial?.phoneE164 || initial?.phone || '', '+91', 10),
+  )
   const [title, setTitle] = useState(initial?.title ?? '')
   const [role, setRole] = useState<RoleKey>(initial?.role ?? 'site_engineer')
   const [department, setDepartment] = useState(initial?.department ?? 'Site Operations')
@@ -318,8 +322,9 @@ function UserFormSheet({
 
   function submit() {
     if (name.trim().length < 2) return setError('Enter the person’s full name.')
-    const normalized = normalizePhoneE164(phone)
-    if (!normalized) return setError('Enter a valid mobile number with country code (e.g. +919848012345).')
+    if (phoneDigits.length !== 10) return setError('Enter an exact 10-digit mobile number.')
+    const normalized = normalizePhoneE164(`${countryCode}${phoneDigits}`)
+    if (!normalized) return setError('Enter a valid 10-digit mobile number.')
     if (title.trim().length < 2) return setError('Enter a job title.')
     if (projectIds.length === 0) return setError('Select at least one project.')
     onSave({
@@ -359,16 +364,37 @@ function UserFormSheet({
               className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body max-md:h-12"
             />
           </label>
-          <label className="block">
-            <span className="text-label font-medium text-ink">Mobile number (E.164)</span>
-            <input
-              type="tel"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="+919848012345"
-              className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 font-code text-body max-md:h-12"
-            />
-          </label>
+          <div className="block">
+            <div className="flex items-center justify-between">
+              <span className="text-label font-medium text-ink">Mobile number (10 digits)</span>
+              <span className="font-code text-micro text-ink-3">{phoneDigits.length}/10</span>
+            </div>
+            <div className="mt-1 flex gap-1.5">
+              <select
+                aria-label="Country code"
+                value={countryCode}
+                onChange={(e) => setCountryCode(e.target.value)}
+                className="h-10 w-20 rounded-control border border-line-strong bg-canvas px-1.5 text-label max-md:h-12"
+              >
+                <option value="+91">+91</option>
+                <option value="+1">+1</option>
+                <option value="+44">+44</option>
+                <option value="+971">+971</option>
+                <option value="+966">+966</option>
+                <option value="+61">+61</option>
+              </select>
+              <input
+                type="tel"
+                inputMode="numeric"
+                pattern="[0-9]*"
+                maxLength={10}
+                value={phoneDigits}
+                onChange={(e) => setPhoneDigits(sanitizeMobileInput(e.target.value, countryCode, 10))}
+                placeholder="9848012345"
+                className="h-10 flex-1 rounded-control border border-line-strong bg-surface px-3 font-code text-body max-md:h-12"
+              />
+            </div>
+          </div>
         </div>
 
         <div className="grid gap-3 sm:grid-cols-2">

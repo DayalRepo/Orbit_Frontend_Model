@@ -29,11 +29,6 @@ bootstrapRoutes.get('/', async (c) => {
   const user = c.get('auth')
   const db = c.env.DB
   const since = c.req.query('since') || null
-  const isGlobal =
-    user.role === 'executive' ||
-    user.role === 'project_lead' ||
-    user.role === 'procurement' ||
-    user.role === 'commercial'
   const isAdmin = canManageUsers(user.role)
 
   // Compute SQL tenant + project scope filter upfront so D1 only reads rows the user can access
@@ -61,18 +56,20 @@ bootstrapRoutes.get('/', async (c) => {
       updatedCol?: string
     },
   ): Promise<Record<string, unknown>[]> => {
-    if (!hasProjects && !isGlobal && !opts?.allowNullProject) return []
+    // Hard multi-tenant boundary: ALWAYS scope project-bound tables to this company's permitted project IDs
+    // (even for executive & project_lead, so Org A can NEVER read Org B rows).
+    if (!hasProjects && !opts?.allowNullProject) return []
     const conds: string[] = []
     const params: unknown[] = []
     if (!opts?.noSoftDelete) conds.push('deleted_at IS NULL')
-    if (!isGlobal && hasProjects) {
+    if (hasProjects) {
       conds.push(
         opts?.allowNullProject
           ? `(project_id IS NULL OR project_id IN (${placeholders}))`
           : `project_id IN (${placeholders})`,
       )
       params.push(...pids)
-    } else if (!isGlobal && opts?.allowNullProject) {
+    } else if (opts?.allowNullProject) {
       conds.push('project_id IS NULL')
     }
     if (since && opts?.updatedCol) {
@@ -149,7 +146,14 @@ bootstrapRoutes.get('/', async (c) => {
       .bind(user.companyId)
       .all<Record<string, unknown>>(),
     db
-      .prepare(`SELECT user_id, project_id, tower_ids_json FROM user_project_assignments`)
+      .prepare(
+        `SELECT upa.user_id, upa.project_id, upa.tower_ids_json
+         FROM user_project_assignments upa
+         INNER JOIN users u ON u.id = upa.user_id
+         INNER JOIN projects p ON p.id = upa.project_id
+         WHERE u.company_id = ? AND p.company_id = ?`,
+      )
+      .bind(user.companyId, user.companyId)
       .all<{ user_id: string; project_id: string; tower_ids_json: string | null }>(),
     queryScoped('zones', { noSoftDelete: true, orderBy: 'sort_order ASC' }),
     queryScoped('work_packages'),
@@ -166,7 +170,13 @@ bootstrapRoutes.get('/', async (c) => {
     queryScoped('daily_reports', { orderBy: 'report_date DESC', limit: 200, updatedCol: 'updated_at' }),
     queryScoped('site_updates', { orderBy: 'at DESC', limit: 200, updatedCol: 'updated_at' }),
     db
-      .prepare(`SELECT * FROM comments WHERE deleted_at IS NULL ORDER BY created_at ASC LIMIT 400`)
+      .prepare(
+        `SELECT cm.* FROM comments cm
+         INNER JOIN users u ON u.id = cm.author_id
+         WHERE u.company_id = ? AND cm.deleted_at IS NULL
+         ORDER BY cm.created_at ASC LIMIT 400`,
+      )
+      .bind(user.companyId)
       .all<Record<string, unknown>>(),
     queryScoped('boq_items'),
     queryScoped('material_stock', { noSoftDelete: true }),
@@ -200,9 +210,13 @@ bootstrapRoutes.get('/', async (c) => {
     queryScoped('realx_imports', { noSoftDelete: true, orderBy: 'at DESC', limit: 30 }).catch(() => []),
     db
       .prepare(
-        `SELECT id, actor_id, action, entity_kind, entity_id, project_id, created_at
-         FROM audit_logs ORDER BY created_at DESC LIMIT 120`,
+        `SELECT al.id, al.actor_id, al.action, al.entity_kind, al.entity_id, al.project_id, al.created_at
+         FROM audit_logs al
+         INNER JOIN users u ON u.id = al.actor_id
+         WHERE u.company_id = ?
+         ORDER BY al.created_at DESC LIMIT 120`,
       )
+      .bind(user.companyId)
       .all<Record<string, unknown>>(),
     db
       .prepare(

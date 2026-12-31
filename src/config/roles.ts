@@ -5,6 +5,7 @@ import type { RoleKey } from '@/types'
  * Deferred roles remain in D1 for historical/org referential integrity and are documented in docs/ROLES_ROADMAP.md.
  */
 export const ACTIVE_SITE_ROLES: readonly RoleKey[] = [
+  'super_admin',
   'executive',
   'project_lead',
   'project_manager',
@@ -30,6 +31,7 @@ export function isRoleActive(role: RoleKey): boolean {
 }
 
 export const ROLE_LABELS: Record<RoleKey, string> = {
+  super_admin: 'Orbit Super Admin',
   executive: 'Executive Director',
   project_lead: 'Project Lead',
   project_manager: 'Project Manager',

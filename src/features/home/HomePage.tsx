@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { ArrowRight, Check, ChevronRight, FileText, Package, ShieldAlert, Truck } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { Link, Navigate } from 'react-router-dom'
 import { Button } from '@/components/ui/controls'
 import { Empty, Panel, Section } from '@/components/ui/display'
 import { AllClearDoodle, SkylineScene } from '@/components/ui/illustrations'
@@ -14,7 +14,7 @@ import { cn, dueLabel, fmtTime } from '@/utils/format'
 import { can } from '@/utils/permissions'
 import { useScope, type Scope } from '@/utils/scope'
 import { isCriticalBlocker, myWork, rank, toWorkItems, type WorkItem } from '@/utils/work-items'
-import { DaySummary, executiveSummary, managerSummary } from './DaySummary'
+import { OrbitSummary } from './DaySummary'
 import { AgendaRow, InsightsSection } from './shared'
 import { WeeklyReportSheet } from './WeeklyReport'
 import { EngineerHome, QCHome } from '@/features/build/BuildHomes'
@@ -34,6 +34,7 @@ function useItems(scope: Scope) {
 
 export function HomePage() {
   const scope = useScope()
+  if (scope.user.role === 'super_admin') return <Navigate to="/super-admin" replace />
   if (scope.user.role === 'executive') return <ExecutiveHome scope={scope} />
   if (scope.user.role === 'safety') return <SafetyHome scope={scope} />
   // Project Lead oversees all projects when "All projects" is selected, or drills into a specific site dashboard
@@ -92,9 +93,6 @@ function ProjectLeadHome({ scope }: { scope: Scope }) {
   const insights = useMemo(() => computeInsights(scope), [scope])
   const today = todayIST()
 
-  const blockers = items.filter(isCriticalBlocker).length
-  const approvals = items.filter((i) => i.kind === 'approval' && !i.isDone && i.responsibleId === user.id)
-  const escalations = items.filter((i) => i.isEscalated && i.escalatedToId === user.id && !i.isDone)
   const decisions = myWork(items, user)
   const openIndents = db.indents.filter((i) => i.status === 'pending').sort((a, b) => a.neededBy.localeCompare(b.neededBy))
   const openNCRs = db.inspections.filter((i) => i.observations.some((o) => o.ncrCode && o.status !== 'closed'))
@@ -107,17 +105,9 @@ function ProjectLeadHome({ scope }: { scope: Scope }) {
 
   return (
     <PageWrap>
+      <h1 className="sr-only">Project Lead Home</h1>
       <div data-tour="lead-summary">
-        <DaySummary
-          sentences={executiveSummary({
-            approvals: approvals.length,
-            approvalValue: approvals.reduce((s, i) => s + (i.amount ?? 0), 0),
-            escalations: escalations.length,
-            blockers,
-            lateDeliveries: view.deliveries.filter((d) => d.status === 'delayed').length,
-            projects: view.projects,
-          })}
-        />
+        <OrbitSummary projectId={scope.selection} />
       </div>
 
       <Section
@@ -213,7 +203,6 @@ function ExecutiveHome({ scope }: { scope: Scope }) {
 
   const blockers = items.filter(isCriticalBlocker).length
   const approvals = items.filter((i) => i.kind === 'approval' && !i.isDone && i.responsibleId === user.id)
-  const escalations = items.filter((i) => i.isEscalated && i.escalatedToId === user.id && !i.isDone)
   const decisions = myWork(items, user)
   const scopedIds = new Set(view.projects.map((p) => p.id))
   const pendingStorePOs = db.storePOs.filter((p) => scopedIds.has(p.projectId) && p.status === 'pending')
@@ -229,16 +218,8 @@ function ExecutiveHome({ scope }: { scope: Scope }) {
 
   return (
     <PageWrap>
-      <div data-tour="exec-summary"><DaySummary
-        sentences={executiveSummary({
-          approvals: approvals.length + pendingStorePOs.length,
-          approvalValue: pendingValue,
-          escalations: escalations.length,
-          blockers,
-          lateDeliveries: view.deliveries.filter((d) => d.status === 'delayed').length,
-          projects: view.projects,
-        })}
-      /></div>
+      <h1 className="sr-only">Executive Home</h1>
+      <div data-tour="exec-summary"><OrbitSummary projectId={selection} /></div>
 
       <Panel>
         <div className="grid grid-cols-4 divide-x divide-line">
@@ -312,23 +293,14 @@ function ManagerHome({ scope }: { scope: Scope }) {
 
   const approvals = items.filter((i) => i.kind === 'approval' && !i.isDone && i.responsibleId === user.id).sort(rank)
   const reports = items.filter((i) => i.kind === 'dpr' && i.status === 'Waiting for check')
-  const overdueRFIs = items.filter((i) => i.kind === 'rfi' && i.isOverdue && !i.isDone).length
   const stopped = items.filter((i) => !i.isDone && i.isBlocked && (i.kind === 'task' || i.kind === 'issue' || i.kind === 'material_request')).sort(rank)
   // Stopped work has its own list, so it is not repeated under Today
   const today = myWork(items, user).filter((i) => !i.isBlocked && i.kind !== 'approval' && i.kind !== 'dpr' && (i.isOverdue || !i.due || i.due <= todayIST() || i.priority === 'critical'))
 
   return (
     <PageWrap>
-      <DaySummary
-        sentences={managerSummary({
-          today: today.length,
-          approvals: approvals.length,
-          approvalValue: approvals.reduce((s, i) => s + (i.amount ?? 0), 0),
-          dprsToReview: reports.length,
-          overdueRFIs,
-          projects: view.projects,
-        })}
-      />
+      <h1 className="sr-only">Manager Home</h1>
+      <OrbitSummary projectId={scope.selection} />
 
       <Section title="Today" action={<SeeAll to="/work" count={today.length} shown={5} />}>
         <Panel>
@@ -437,6 +409,7 @@ function SiteHome({ scope }: { scope: Scope }) {
   return (
     <PageWrap>
       <h1 className="sr-only">Home</h1>
+      <OrbitSummary projectId={selected?.id ?? 'all'} />
       <Panel>
         <div className="grid grid-cols-4 divide-x divide-line">
           <Link to="/work" className="flex min-w-0 flex-col justify-between px-2 py-3 hover:bg-hover sm:px-3.5">

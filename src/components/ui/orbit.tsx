@@ -3,7 +3,7 @@ import { ArrowUp } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { useOrbit } from '@/store/useOrbitStore'
 import { cn } from '@/utils/format'
-import { SUGGESTIONS } from '@/utils/mock-ai'
+import { AI_PROMPT_SUGGESTIONS } from '@/config/aiPrompts'
 
 /**
  * Orbit's mark: a ring with a moon. It sits beside every line Orbit wrote
@@ -56,7 +56,7 @@ export function AskInline({ placeholder = 'Ask Orbit about today', examples = 2,
   const persona = useOrbit((s) => s.persona)
   const nav = useNavigate()
   const go = (text: string) => text.trim() && nav(`/ask?q=${encodeURIComponent(text.trim())}`)
-  const shown = SUGGESTIONS[persona].slice(0, examples)
+  const shown = (AI_PROMPT_SUGGESTIONS[persona] ?? AI_PROMPT_SUGGESTIONS.executive).slice(0, examples)
   return (
     <div className={className}>
       <form

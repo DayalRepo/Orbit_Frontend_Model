@@ -2,7 +2,7 @@ import { Hono } from 'hono'
 import { z } from 'zod'
 import type { HonoAppEnv } from '../types'
 import { requireAuth } from '../middleware/auth'
-import { canAccessProject, canDeleteRecord, canVerifyQC, generateSafeCode } from '../lib/scope'
+import { canAccessProject, canDeleteRecord, canVerifyQC, generateSafeCode, isUserInCompany } from '../lib/scope'
 import { writeAuditLog } from '../lib/audit'
 
 export const workRoutes = new Hono<HonoAppEnv>()
@@ -107,6 +107,9 @@ workRoutes.post('/tasks', async (c) => {
   const d = parsed.data
   if (!canAccessProject(actor, d.projectId)) {
     return c.json({ error: 'No access to project', code: 'FORBIDDEN' }, 403)
+  }
+  if (actor.role !== 'super_admin' && !(await isUserInCompany(c.env.DB, actor.companyId, d.assigneeId))) {
+    return c.json({ error: 'Assignee must belong to your organization.', code: 'INVALID_ASSIGNEE' }, 400)
   }
 
   const id = `t-${crypto.randomUUID().slice(0, 8)}`
@@ -268,6 +271,9 @@ workRoutes.post('/issues', async (c) => {
   }
   const d = parsed.data
   if (!canAccessProject(actor, d.projectId)) return c.json({ error: 'Forbidden' }, 403)
+  if (actor.role !== 'super_admin' && !(await isUserInCompany(c.env.DB, actor.companyId, d.ownerId))) {
+    return c.json({ error: 'Issue owner must belong to your organization.', code: 'INVALID_OWNER' }, 400)
+  }
 
   const id = `i-${crypto.randomUUID().slice(0, 8)}`
   const isDelay = d.isDelayIssue || d.category === 'Delay'
@@ -434,6 +440,9 @@ workRoutes.post('/ncrs', async (c) => {
   }
   const d = parsed.data
   if (!canAccessProject(actor, d.projectId)) return c.json({ error: 'Forbidden' }, 403)
+  if (actor.role !== 'super_admin' && !(await isUserInCompany(c.env.DB, actor.companyId, d.assignedToId))) {
+    return c.json({ error: 'NCR assignee must belong to your organization.', code: 'INVALID_ASSIGNEE' }, 400)
+  }
 
   const id = `ncr-${crypto.randomUUID().slice(0, 8)}`
   const ncrCode = generateSafeCode('NCR')

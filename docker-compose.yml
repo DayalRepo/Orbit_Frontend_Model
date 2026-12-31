@@ -30,6 +30,10 @@ services:
       DEMO_OTP_CODE: "123456"
       JWT_SECRET: "orbit-docker-local-test-secret-key-2026"
       SMS_PROVIDER: demo
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+      GEMINI_MODEL: "${GEMINI_MODEL:-gemini-2.5-flash-lite}"
+      AI_GLOBAL_BUDGET_INR: "${AI_GLOBAL_BUDGET_INR:-850}"
+      AI_USER_DAILY_LIMIT: "${AI_USER_DAILY_LIMIT:-40}"
       REDIS_URL: "redis://orbit-redis:6379"
       STORAGE_BACKEND: "docker-r2-volume"
     volumes:

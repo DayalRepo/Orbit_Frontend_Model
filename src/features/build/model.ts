@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 import { create } from 'zustand'
 import { addDays, todayIST } from '@/data/clock'
-import { mondayOf } from '@/data/build'
+import { mondayOf } from '@/utils/siteHelpers'
 import { daysBetween } from '@/utils/format'
 import type { DB, ID, Inspection, PlanLine, StageDef, Unit, UnitStage, WeekPlan, Zone } from '@/types'
 import type { Tone } from '@/utils/work-items'
@@ -109,7 +109,9 @@ export function latestInspection(ix: BuildIndex, us?: UnitStage) {
 }
 
 export function cellOf(ix: BuildIndex, unit: Unit, index: number): { state: CellState; record?: UnitStage } {
+  if (index < 0 || index >= ix.stages.length) return { state: 'todo' }
   const stage = ix.stages[index]
+  if (!stage) return { state: 'todo' }
   const record = ix.byUnit.get(unit.id)?.get(stage.id)
   if (record && record.status !== 'approved') {
     if (record.status === 'rework' && latestInspection(ix, record)?.observations.some((o) => o.ncrCode && o.status !== 'closed')) return { state: 'ncr', record }
@@ -122,9 +124,13 @@ export function cellOf(ix: BuildIndex, unit: Unit, index: number): { state: Cell
 
 /** The stage that needs attention on a unit right now: the live one, or the next to start */
 export function currentOf(ix: BuildIndex, unit: Unit): { index: number; state: CellState; record?: UnitStage } | undefined {
-  const live = [...(ix.byUnit.get(unit.id)?.values() ?? [])].filter((r) => r.status !== 'approved')
-  if (live.length) {
-    const index = Math.min(...live.map((r) => ix.stages.findIndex((s) => s.id === r.stageId)))
+  if (!ix.stages.length) return undefined
+  const liveIndices = [...(ix.byUnit.get(unit.id)?.values() ?? [])]
+    .filter((r) => r.status !== 'approved')
+    .map((r) => ix.stages.findIndex((s) => s.id === r.stageId))
+    .filter((i) => i >= 0)
+  if (liveIndices.length) {
+    const index = Math.min(...liveIndices)
     return { index, ...cellOf(ix, unit, index) }
   }
   if (unit.doneThrough >= ix.stages.length) return undefined
@@ -151,7 +157,9 @@ export function lineState(ix: BuildIndex, line: PlanLine): LineState {
   if (line.text) return line.done ? 'done' : 'in_progress'
   const unit = ix.units.find((u) => u.id === line.unitId)
   if (!unit || !line.stageId) return 'not_started'
-  const { state } = cellOf(ix, unit, stageIndex(ix, line.stageId))
+  const idx = stageIndex(ix, line.stageId)
+  if (idx < 0) return 'not_started'
+  const { state } = cellOf(ix, unit, idx)
   if (state === 'done') return 'done'
   if (state === 'qc' || state === 'check_before' || state === 'survey') return 'qc'
   if (state === 'rework' || state === 'ncr') return 'rework'

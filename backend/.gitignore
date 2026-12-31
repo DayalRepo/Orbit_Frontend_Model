@@ -1,0 +1,15 @@
+node_modules/
+.cloudflare/
+.wrangler/
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+*.secret
+*.secrets
+*.pem
+*.key
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal

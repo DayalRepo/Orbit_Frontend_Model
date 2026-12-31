@@ -27,6 +27,10 @@ export type Action =
   | 'ncr.create'
 
 const ROLE_MATRIX: Record<RoleKey, Action[]> = {
+  super_admin: [
+    'stores.order', 'stores.approve', 'finance.view', 'task.create', 'rfi.create', 'rfi.manage', 'mr.create', 'procurement.act', 'po.create',
+    'delivery.log', 'issue.create', 'issue.escalate', 'dpr.review', 'workers.reassign', 'documents.upload', 'qc.inspect', 'safety.inspect', 'survey.mark', 'pass.create', 'ncr.create',
+  ],
   executive: [
     'stores.order', 'stores.approve', 'finance.view', 'task.create', 'rfi.create', 'rfi.manage', 'mr.create', 'procurement.act', 'po.create',
     'delivery.log', 'issue.create', 'issue.escalate', 'dpr.review', 'workers.reassign', 'documents.upload', 'qc.inspect', 'safety.inspect', 'survey.mark', 'pass.create', 'ncr.create',

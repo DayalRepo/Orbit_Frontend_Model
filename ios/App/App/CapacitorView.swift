@@ -16,6 +16,7 @@ public final class OrbitBridgeViewController: CAPBridgeViewController {
                 : UIColor(red: 247/255, green: 246/255, blue: 243/255, alpha: 1)
         }
         webView?.scrollView.bounces = false
+        webView?.scrollView.contentInsetAdjustmentBehavior = .never
         webView?.isOpaque = false
         webView?.backgroundColor = .clear
     }

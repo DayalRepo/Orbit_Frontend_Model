@@ -55,12 +55,17 @@ export function Sheet({
   useBackClose(onClose)
   useScrollLock()
   return createPortal(
-    <div className="fixed inset-0 z-50 flex items-end justify-center md:items-center md:p-6" role="dialog" aria-modal="true" aria-label={title}>
+    <div
+      className="fixed inset-x-0 top-0 bottom-[var(--kb-overlay-offset,0px)] z-50 flex items-end justify-center md:inset-0 md:items-center md:p-6"
+      role="dialog"
+      aria-modal="true"
+      aria-label={title}
+    >
       <div className="absolute inset-0 animate-fade bg-scrim" onClick={onClose} />
       <div
         data-tour="sheet"
         className={cn(
-          'relative flex max-h-[92dvh] w-full animate-rise flex-col rounded-t-sheet bg-surface shadow-float md:max-h-[86dvh] md:rounded-sheet',
+          'relative flex max-h-[calc(var(--vv-height,100%)-16px)] w-full animate-rise flex-col rounded-t-sheet bg-surface shadow-float md:max-h-[86dvh] md:rounded-sheet',
           wide ? 'md:max-w-2xl' : 'md:max-w-lg',
         )}
       >
@@ -75,7 +80,7 @@ export function Sheet({
           </IconButton>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 pb-4 pt-1">{children}</div>
-        {footer && <div className="flex items-center justify-end gap-2 border-t border-line bg-canvas/50 px-5 py-3 pb-[max(12px,var(--safe-bottom))] md:rounded-b-sheet">{footer}</div>}
+        {footer && <div className="flex shrink-0 items-center justify-end gap-2 border-t border-line bg-canvas/50 px-5 py-3 pb-[max(12px,var(--safe-bottom-active))] md:rounded-b-sheet">{footer}</div>}
       </div>
     </div>,
     document.body,
@@ -99,8 +104,8 @@ export function ActionSheet({
   return createPortal(
     <div className="fixed inset-0 z-[60] flex items-end justify-center md:items-center" role="dialog" aria-modal="true" aria-label={title ?? 'Actions'}>
       <div className="absolute inset-0 animate-fade bg-scrim" onClick={onClose} />
-      <div className={cn('relative w-full animate-rise md:max-w-sm md:animate-pop md:pb-0', isAndroid ? 'px-0 pb-0' : 'max-w-sm px-2 pb-[max(10px,var(--safe-bottom))]')}>
-        <div className={cn('overflow-hidden bg-surface shadow-float', isAndroid ? 'rounded-t-sheet p-2 pb-[max(16px,var(--safe-bottom))]' : 'rounded-sheet p-1.5')}>
+      <div className={cn('relative w-full animate-rise md:max-w-sm md:animate-pop md:pb-0', isAndroid ? 'px-0 pb-0' : 'max-w-sm px-2 pb-[max(10px,var(--safe-bottom-active))]')}>
+        <div className={cn('overflow-hidden bg-surface shadow-float', isAndroid ? 'rounded-t-sheet p-2 pb-[max(16px,var(--safe-bottom-active))]' : 'rounded-sheet p-1.5')}>
           {isAndroid && <div className="mx-auto mb-2 mt-1 h-1 w-9 rounded-full bg-line-strong md:hidden" aria-hidden />}
           {title && <p className="px-3 pb-1.5 pt-2 text-meta font-medium text-ink-3">{title}</p>}
           {actions.map((a) => (
@@ -144,7 +149,7 @@ export function Drawer({ onClose, label, children }: { onClose: () => void; labe
   useBackClose(onClose)
   useScrollLock()
   return createPortal(
-    <div className="fixed inset-0 z-40" role="dialog" aria-modal="true" aria-label={label}>
+    <div className="fixed inset-x-0 top-0 bottom-[var(--kb-overlay-offset,0px)] z-40 md:inset-0" role="dialog" aria-modal="true" aria-label={label}>
       <div className="absolute inset-0 hidden animate-fade bg-scrim md:block" onClick={onClose} />
       <div data-tour="drawer" className="absolute inset-0 flex animate-slide flex-col bg-surface shadow-float md:inset-y-2 md:left-auto md:right-2 md:w-[560px] md:overflow-hidden md:rounded-sheet">{children}</div>
     </div>,
@@ -264,7 +269,7 @@ export function Toaster() {
   const dismiss = useUI((s) => s.dismissToast)
   const { open } = useRecord()
   return createPortal(
-    <div className="pointer-events-none fixed inset-x-0 bottom-[calc(76px+var(--safe-bottom))] z-[70] flex flex-col items-center gap-2 px-4 md:bottom-6" aria-live="polite">
+    <div className="pointer-events-none fixed inset-x-0 bottom-[calc(var(--mobile-nav-h)+14px)] z-[70] flex flex-col items-center gap-2 px-4 md:bottom-6" aria-live="polite">
       {toasts.map((t) => (
         <div
           key={t.id}

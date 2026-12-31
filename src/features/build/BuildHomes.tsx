@@ -18,6 +18,7 @@ import { openStoreForm } from '@/features/stores/ui'
 import { EngineerHeadcountCard } from '@/features/labour/HeadcountCard'
 import { AccountForRows } from '@/features/stores/MaterialUse'
 import { engineerHoldings } from '@/store/flow'
+import { OrbitSummary } from '@/features/home/DaySummary'
 
 function Wrap({ children }: { children: React.ReactNode }) {
   return <div className="mx-auto flex w-full max-w-[820px] flex-col gap-7 px-4 py-4 md:px-8 md:py-8">{children}</div>
@@ -83,6 +84,7 @@ export function QCHome({ scope, project }: { scope: Scope; project: Project }) {
   return (
     <Wrap>
       <h1 className="sr-only">QA/QC Home</h1>
+      <OrbitSummary projectId={project.id} />
 
       <Panel>
         <div className="flex items-center gap-3 border-b border-line px-3.5 py-3 sm:px-4">
@@ -209,6 +211,7 @@ export function EngineerHome({ scope, project }: { scope: Scope; project: Projec
   return (
     <Wrap>
       <h1 className="sr-only">Site Engineer Home</h1>
+      <OrbitSummary projectId={project.id} />
 
       <Panel>
         <div className="flex items-center gap-3 border-b border-line px-3.5 py-3 sm:px-4">

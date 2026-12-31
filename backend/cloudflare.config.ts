@@ -42,6 +42,11 @@ export default defineConfig({
       DEMO_OTP_CODE: bindings.text('123456'),
       SMS_PROVIDER: bindings.text(process.env.SMS_PROVIDER || 'demo'),
       TURNSTILE_SECRET_KEY: bindings.text(process.env.TURNSTILE_SECRET_KEY || ''),
+      // GEMINI_API_KEY is stored ONLY as an encrypted Cloudflare Worker Secret (`npx wrangler secret put GEMINI_API_KEY --name orbit-api`), NEVER here.
+      GEMINI_MODEL: bindings.text(process.env.GEMINI_MODEL || 'gemini-3.1-flash-lite'),
+      AI_GATEWAY_URL: bindings.text(process.env.AI_GATEWAY_URL || ''),
+      AI_GLOBAL_BUDGET_INR: bindings.text(process.env.AI_GLOBAL_BUDGET_INR || '850'),
+      AI_USER_DAILY_LIMIT: bindings.text(process.env.AI_USER_DAILY_LIMIT || '40'),
     },
   },
 })

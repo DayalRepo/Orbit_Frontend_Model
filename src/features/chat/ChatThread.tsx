@@ -425,7 +425,7 @@ export function ChatThread({ convo, scope }: { convo: Conversation; scope: Scope
       </div>
 
       {/* Composer */}
-      <div className="pb-safe shrink-0 border-t border-line bg-surface px-3 py-2.5 sm:px-4">
+      <div className="shrink-0 border-t border-line bg-surface px-3 py-2.5 pb-[max(10px,var(--safe-bottom-active))] sm:px-4">
         <div className="mx-auto max-w-[780px] space-y-2">
           {(replyTo || editingMsg) && (
             <div className="flex items-center justify-between gap-2 rounded-control border-l-2 border-tint bg-canvas px-3 py-1.5 text-meta">
@@ -519,6 +519,7 @@ export function ChatThread({ convo, scope }: { convo: Conversation; scope: Scope
             <textarea
               ref={inputRef}
               rows={1}
+              data-composer-input="true"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               onKeyDown={onKeyDown}

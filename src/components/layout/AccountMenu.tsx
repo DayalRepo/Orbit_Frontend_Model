@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Keyboard, LogOut, Monitor, Moon, Sun, Users } from 'lucide-react'
+import { Building2, Keyboard, LogOut, Monitor, Moon, Sun, Users } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { Avatar } from '@/components/ui/display'
 import { MenuItem, Popover } from '@/components/ui/overlays'
@@ -23,6 +23,7 @@ export function AccountMenu({
   const company = useOrbit((s) => s.db.company)
   const logout = useAuth((s) => s.logout)
   const nav = useNavigate()
+  const isSuperAdmin = current.role === 'super_admin'
   const canAdmin = current.role === 'executive' || current.role === 'project_manager'
 
   return (
@@ -43,6 +44,16 @@ export function AccountMenu({
             <ThemePicker />
           </div>
           <div className="border-t border-line pt-1">
+            {isSuperAdmin && (
+              <MenuItem
+                onClick={() => {
+                  close()
+                  nav('/super-admin')
+                }}
+              >
+                <Building2 size={15} className="text-tint" /> Super-Admin Onboarding
+              </MenuItem>
+            )}
             {canAdmin && (
               <MenuItem
                 onClick={() => {

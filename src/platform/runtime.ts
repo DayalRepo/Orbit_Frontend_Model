@@ -1,9 +1,15 @@
-import { Capacitor } from '@capacitor/core'
+import { Capacitor, registerPlugin } from '@capacitor/core'
 import { App } from '@capacitor/app'
-import { Keyboard } from '@capacitor/keyboard'
 import { SplashScreen } from '@capacitor/splash-screen'
 import { StatusBar, Style } from '@capacitor/status-bar'
 import { handleHardwareBack } from './backButton'
+import { initKeyboardManager } from './keyboard'
+
+interface OrbitSystemChromePlugin {
+  setTheme(options: { dark: boolean }): Promise<void>
+}
+
+const OrbitSystemChrome = registerPlugin<OrbitSystemChromePlugin>('OrbitSystemChrome')
 
 export type PlatformKind = 'ios' | 'android' | 'web'
 
@@ -36,13 +42,19 @@ export function isNativePlatform(): boolean {
 
 export async function syncStatusBarTheme(dark: boolean): Promise<void> {
   if (!isNativePlatform()) return
+  const platform = getPlatform()
   try {
-    await StatusBar.setStyle({ style: dark ? Style.Dark : Style.Light })
-    if (getPlatform() === 'android') {
-      await StatusBar.setBackgroundColor({ color: dark ? '#131312' : '#F7F6F3' })
+    if (platform === 'android') {
+      await OrbitSystemChrome.setTheme({ dark })
+    } else {
+      await StatusBar.setStyle({ style: dark ? Style.Dark : Style.Light })
     }
   } catch (err) {
-    console.warn('[Orbit] StatusBar sync skipped:', err)
+    try {
+      await StatusBar.setStyle({ style: dark ? Style.Dark : Style.Light })
+    } catch {
+      console.warn('[Orbit] StatusBar sync skipped:', err)
+    }
   }
 }
 
@@ -61,6 +73,7 @@ export function initPlatformRuntime(onDeepLink?: (url: string) => void): void {
 
   const platform = getPlatform()
   applyPlatformClasses(platform)
+  initKeyboardManager()
 
   if (!isNativePlatform()) return
 
@@ -75,17 +88,6 @@ export function initPlatformRuntime(onDeepLink?: (url: string) => void): void {
       console.warn('[Orbit] StatusBar init failed:', err)
     }
   })()
-
-  // Keyboard listeners: hide bottom chrome and expose keyboard height CSS var
-  const setKb = (height: number) => {
-    document.documentElement.style.setProperty('--keyboard-height', `${Math.max(0, height)}px`)
-    document.documentElement.classList.toggle('keyboard-open', height > 0)
-  }
-
-  void Keyboard.addListener('keyboardWillShow', (info) => setKb(info.keyboardHeight)).catch(() => {})
-  void Keyboard.addListener('keyboardDidShow', (info) => setKb(info.keyboardHeight)).catch(() => {})
-  void Keyboard.addListener('keyboardWillHide', () => setKb(0)).catch(() => {})
-  void Keyboard.addListener('keyboardDidHide', () => setKb(0)).catch(() => {})
 
   // Hardware back button (Android)
   if (platform === 'android') {

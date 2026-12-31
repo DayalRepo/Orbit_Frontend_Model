@@ -3,7 +3,7 @@ import { ArrowLeft, FileText } from 'lucide-react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { Button, IconButton } from '@/components/ui/controls'
 import { ArchMark } from '@/components/ui/ArchMark'
-import { OrbitNote } from '@/components/ui/orbit'
+import { OrbitSummary } from '@/features/home/DaySummary'
 import { Avatar, DueText, Empty, Panel, Section, Status, Tabs } from '@/components/ui/display'
 import { WorkRow } from '@/components/records/WorkRow'
 import { useRecord } from '@/components/records/useRecord'
@@ -126,26 +126,7 @@ export function ProjectWorkspace() {
         )}
       </div>
 
-      <OrbitNote className="mt-4">
-        {(() => {
-          const stopped = items.filter(isCriticalBlocker).sort(rank)
-          const fin = finishText(project)
-          const units = ix?.units.filter((u) => scope.user.role !== 'site_engineer' || u.engineerId === scope.user.id) ?? []
-          const states = units.map((u) => currentOf(ix!, u)?.state)
-          const waiting = states.filter((state) => state === 'waiting').length
-          const rework = states.filter((state) => state === 'rework' || state === 'ncr').length
-          const unitName = (count: number) => project.form === 'villa' ? (count === 1 ? 'villa' : 'villas') : (count === 1 ? 'floor' : 'floors')
-          const attention = [
-            stopped.length ? `${stopped.length} ${stopped.length === 1 ? 'job is' : 'jobs are'} stopped. First: ${stopped[0].title}.` : '',
-            waiting ? `${waiting} ${unitName(waiting)} waiting to start or resume.` : '',
-            rework ? `${rework} ${unitName(rework)} ${rework === 1 ? 'needs' : 'need'} rework.` : '',
-          ].filter(Boolean).join(' ')
-          return [
-            `${project.progress}% done. Likely finish ${fmtDate(project.plan.likelyFinish)}, ${fin === 'On time' ? 'on time' : fin}.`,
-            attention || 'No work is stopped.',
-          ].join(' ')
-        })()}
-      </OrbitNote>
+      <OrbitSummary projectId={project.id} mode="project" compact className="mt-4" />
       </>
       )}
 

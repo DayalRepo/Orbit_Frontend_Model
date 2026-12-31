@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type PointerEvent as RPointerEvent } from 
 import { createPortal } from 'react-dom'
 import { ArrowUpRight, Circle, MapPin, PenLine, Trash2, Undo2, X } from 'lucide-react'
 import { Button } from '@/components/ui/controls'
-import { fullSize } from '@/data/stock'
+import { fullSize } from '@/utils/siteHelpers'
 import { nowISO } from '@/data/clock'
 import { cn } from '@/utils/format'
 import type { ID, MarkColour, MarkTool, Photo, PhotoMark } from '@/types'

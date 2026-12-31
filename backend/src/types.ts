@@ -1,4 +1,5 @@
 export type RoleKey =
+  | 'super_admin'
   | 'executive'
   | 'project_lead'
   | 'project_manager'
@@ -30,6 +31,11 @@ export interface WorkerEnv {
   TWILIO_FROM_NUMBER?: string
   PUBLIC_MEDIA_BASE_URL?: string
   TURNSTILE_SECRET_KEY?: string
+  GEMINI_API_KEY?: string
+  GEMINI_MODEL?: string
+  AI_GATEWAY_URL?: string
+  AI_GLOBAL_BUDGET_INR?: string
+  AI_USER_DAILY_LIMIT?: string
   REDIS_URL?: string
   STORAGE_BACKEND?: string
 }
@@ -37,6 +43,7 @@ export interface WorkerEnv {
 export interface AuthUser {
   id: string
   companyId: string
+  companyName?: string
   orgId: string | null
   name: string
   initials: string
@@ -50,6 +57,7 @@ export interface AuthUser {
   avatarUrl: string | null
   isDemoAccount: boolean
   projectIds: string[]
+  companyProjectIds?: string[]
   towerIds: string[]
   canSeeFinance: boolean
 }

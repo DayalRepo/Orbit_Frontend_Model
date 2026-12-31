@@ -1,12 +1,10 @@
 import SwiftUI
 import UIKit
-import WebKit
 import Capacitor
 
 /// Hardened Capacitor Bridge ViewController for Orbit iOS:
-/// - Disables overscroll bounce for native app feel
-/// - Sets theme-matched background colour to prevent white flashes
-/// - Automatically recovers if iOS terminates the WKWebView content process (e.g. WebGL memory pressure)
+/// - Disables overscroll bounce and automatic scroll-view inset drift for native app feel
+/// - Sets theme-matched Light/Dark background colour to prevent flashes behind the keyboard
 public final class OrbitBridgeViewController: CAPBridgeViewController {
     public override func viewDidLoad() {
         super.viewDidLoad()
@@ -19,10 +17,6 @@ public final class OrbitBridgeViewController: CAPBridgeViewController {
         webView?.scrollView.contentInsetAdjustmentBehavior = .never
         webView?.isOpaque = false
         webView?.backgroundColor = .clear
-    }
-
-    public override func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        webView.reload()
     }
 }
 
